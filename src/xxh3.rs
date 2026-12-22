@@ -188,8 +188,8 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if x86_feature_detected!("avx512f") && x86_feature_detected!("avx512dq") {
-                // SAFETY: the CPU supports AVX-512F & AVX-512DQ, which hash64_large_avx512 enables
+            if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
                 return unsafe { hash64_large_avx512(data, seed) };
             }
             if x86_feature_detected!("avx2") {
@@ -215,8 +215,8 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if x86_feature_detected!("avx512f") && x86_feature_detected!("avx512dq") {
-                // SAFETY: the CPU supports AVX-512F & AVX-512DQ, which hash128_large_avx512 enables
+            if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
                 return unsafe { hash128_large_avx512(data, seed) };
             }
             if x86_feature_detected!("avx2") {
@@ -393,13 +393,13 @@ fn scramble_accumulators_avx2(
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512dq")]
+#[target_feature(enable = "avx512f")]
 fn scramble_accumulators_avx512(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
 ) {
-    #[allow(clippy::cast_possible_wrap)]
-    let simd_prime = _mm512_set1_epi64(PRIME32[0] as i64);
+    #[allow(clippy::cast_possible_truncation)]
+    let simd_prime = _mm512_set1_epi32(PRIME32[0] as i32);
 
     let a = load_u64s_avx512(accumulators);
     let shifted = _mm512_srli_epi64::<47>(a);
@@ -407,7 +407,12 @@ fn scramble_accumulators_avx512(
 
     let s = load_bytes_avx512(secret);
     let c = _mm512_xor_si512(b, s);
-    let result = _mm512_mullo_epi64(c, simd_prime);
+    let c_high = _mm512_shuffle_epi32::<49>(c);
+
+    let low = _mm512_mul_epu32(c, simd_prime);
+    let high = _mm512_mul_epu32(c_high, simd_prime);
+    let high = _mm512_slli_epi64::<32>(high);
+    let result = _mm512_add_epi64(low, high);
     store_u64s_avx512(accumulators, result);
 }
 
@@ -773,7 +778,7 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512dq")]
+#[target_feature(enable = "avx512f")]
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -988,7 +993,7 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512dq")]
+#[target_feature(enable = "avx512f")]
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
