@@ -150,8 +150,15 @@ macro_rules! hash_large_helper {
 
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret = $generate($seed);
-        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
+        let generated;
+        // Adding a seed of 0 to the default secret doesn't change it
+        let secret = if $seed == 0 {
+            &DEFAULT_SECRET
+        } else {
+            generated = $generate($seed);
+            &generated
+        };
+        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -163,8 +170,15 @@ macro_rules! hash64_large_impl {
 
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret = $generate($seed);
-        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
+        let generated;
+        // Adding a seed of 0 to the default secret doesn't change it
+        let secret = if $seed == 0 {
+            &DEFAULT_SECRET
+        } else {
+            generated = $generate($seed);
+            &generated
+        };
+        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
