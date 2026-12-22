@@ -122,11 +122,6 @@ macro_rules! hash_large_helper {
     ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
         let data: &[u8] = $data;
         let secret: &[u8] = $secret;
-        // Never true, because the callers handle inputs of up to 240 bytes separately. This tells
-        // the compiler that the last stripe always exists
-        let Some(last_stripe) = data.last_chunk::<STRIPE_LENGTH>() else {
-            return 0;
-        };
         let mut accumulators = INIT_ACCUMULATORS;
 
         let stripes_per_block = (secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
@@ -145,7 +140,7 @@ macro_rules! hash_large_helper {
 
         $accum_stripe(
             &mut accumulators,
-            last_stripe,
+            data.last_chunk().unwrap(),
             secret_window(secret, secret.len() - STRIPE_LENGTH - 7),
         );
 
