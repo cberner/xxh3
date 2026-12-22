@@ -1,0 +1,77 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -716,16 +716,20 @@
+ 
+ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+-    for i in 0..8 {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
++    let (head, tail) = data.split_first_chunk::<128>().unwrap();
++    let (head, _) = head.as_chunks::<16>();
++    let (secrets, _) = secret.as_chunks::<16>();
++    for (data, secret) in head.iter().zip(secrets) {
++        result = result.wrapping_add(mix16(data, secret, seed));
+     }
+     result = xxh3_avalanche(result);
+-    let iterations = data.len() / 16;
+-    for i in 8..iterations {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
++    let (tail, _) = tail.as_chunks::<16>();
++    let (secrets, _) = secret[3..].as_chunks::<16>();
++    for (data, secret) in tail.iter().zip(secrets) {
++        result = result.wrapping_add(mix16(data, secret, seed));
+     }
+     result = result.wrapping_add(mix16(
+-        &data[data.len() - 16..],
++        data.last_chunk::<16>().unwrap(),
+         &secret[MIN_SECRET_SIZE - 17..],
+         seed,
+     ));
+@@ -906,34 +910,27 @@
+ 
+ fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     let len = data.len();
+-    let iterations = len / 32;
+     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
+ 
+-    for i in 0..4 {
+-        state = mix32(
+-            state,
+-            &data[32 * i..],
+-            &data[32 * i + 16..],
+-            &secret[32 * i..],
+-            seed,
+-        );
++    let (head, tail) = data.split_first_chunk::<128>().unwrap();
++    let (head, _) = head.as_chunks::<32>();
++    let (secrets, _) = secret.as_chunks::<32>();
++    for (data, secret) in head.iter().zip(secrets) {
++        state = mix32(state, &data[..16], &data[16..], secret, seed);
+     }
+     state.0 = xxh3_avalanche(state.0);
+     state.1 = xxh3_avalanche(state.1);
+ 
+-    for i in 4..iterations {
+-        state = mix32(
+-            state,
+-            &data[32 * i..],
+-            &data[32 * i + 16..],
+-            &secret[3 + 32 * (i - 4)..],
+-            seed,
+-        );
+-    }
++    let (tail, _) = tail.as_chunks::<32>();
++    let (secrets, _) = secret[3..].as_chunks::<32>();
++    for (data, secret) in tail.iter().zip(secrets) {
++        state = mix32(state, &data[..16], &data[16..], secret, seed);
++    }
++    let last = data.last_chunk::<32>().unwrap();
+     state = mix32(
+         state,
+-        &data[len - 16..],
+-        &data[len - 32..],
++        &last[16..],
++        &last[..16],
+         &secret[MIN_SECRET_SIZE - 33..],
+         0u64.wrapping_sub(seed),
+     );
