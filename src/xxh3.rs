@@ -831,20 +831,22 @@ fn accumulate_stripe_neon(
     let (accumulators, _) = accumulators.as_chunks_mut::<2>();
     let (data, _) = data.as_chunks::<16>();
     let (secret, _) = secret.as_chunks::<16>();
-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
-        let x = load_bytes_neon(data);
-        let s = load_bytes_neon(secret);
-        let y = vextq_u64(x, x, 1);
+    for j in [0, 2] {
+        let x0 = load_bytes_neon(&data[j]);
+        let x1 = load_bytes_neon(&data[j + 1]);
+        let z0 = vreinterpretq_u32_u64(veorq_u64(x0, load_bytes_neon(&secret[j])));
+        let z1 = vreinterpretq_u32_u64(veorq_u64(x1, load_bytes_neon(&secret[j + 1])));
+        // The low & high halves of the 4 lanes of both vectors. Which is which depends on the byte
+        // order, but not the product
+        let z_low = vuzp1q_u32(z0, z1);
+        let z_high = vuzp2q_u32(z0, z1);
 
-        let result = load_u64s_neon(accumulator);
-        let result = vaddq_u64(result, y);
-
-        let z = veorq_u64(x, s);
-        let z_low = vmovn_u64(z);
-        let z_high = vshrn_n_u64(z, 32);
-
-        let result = vmlal_u32(result, z_low, z_high);
-        store_u64s_neon(accumulator, result);
+        let result0 = vaddq_u64(load_u64s_neon(&accumulators[j]), vextq_u64(x0, x0, 1));
+        let result1 = vaddq_u64(load_u64s_neon(&accumulators[j + 1]), vextq_u64(x1, x1, 1));
+        let result0 = vmlal_u32(result0, vget_low_u32(z_low), vget_low_u32(z_high));
+        let result1 = vmlal_high_u32(result1, z_low, z_high);
+        store_u64s_neon(&mut accumulators[j], result0);
+        store_u64s_neon(&mut accumulators[j + 1], result1);
     }
 }
 
@@ -864,11 +866,20 @@ fn accumulate_block_neon(
     for (i, stripe) in stripes.iter().enumerate() {
         let (data, _) = stripe.as_chunks::<16>();
         let (secret, _) = secret_window(secret, i * SECRET_CONSUME_RATE).as_chunks::<16>();
-        for j in 0..4 {
-            let x = load_bytes_neon(&data[j]);
-            let z = veorq_u64(x, load_bytes_neon(&secret[j]));
-            sums[j] = vmlal_u32(sums[j], vmovn_u64(z), vshrn_n_u64(z, 32));
-            inputs[j] = vaddq_u64(inputs[j], x);
+        for j in [0, 2] {
+            let x0 = load_bytes_neon(&data[j]);
+            let x1 = load_bytes_neon(&data[j + 1]);
+            let z0 = vreinterpretq_u32_u64(veorq_u64(x0, load_bytes_neon(&secret[j])));
+            let z1 = vreinterpretq_u32_u64(veorq_u64(x1, load_bytes_neon(&secret[j + 1])));
+            // The low & high halves of the 4 lanes of both vectors. Which is which depends on the byte
+            // order, but not the product
+            let z_low = vuzp1q_u32(z0, z1);
+            let z_high = vuzp2q_u32(z0, z1);
+
+            sums[j] = vmlal_u32(sums[j], vget_low_u32(z_low), vget_low_u32(z_high));
+            sums[j + 1] = vmlal_high_u32(sums[j + 1], z_low, z_high);
+            inputs[j] = vaddq_u64(inputs[j], x0);
+            inputs[j + 1] = vaddq_u64(inputs[j + 1], x1);
         }
     }
     for j in 0..4 {
