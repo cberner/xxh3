@@ -148,38 +148,10 @@ macro_rules! hash_large_helper {
     }};
 }
 
-// The longest input that's a single block, so that the accumulators are never scrambled
-const MAX_MEDIUM_LENGTH: usize =
-    (DEFAULT_SECRET.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE * STRIPE_LENGTH;
-
-// hash_large_helper for inputs of up to MAX_MEDIUM_LENGTH bytes
-macro_rules! hash_medium_helper {
-    ($data:expr, $secret:expr, $accum_stripe:expr) => {{
-        let data: &[u8] = $data;
-        let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let mut accumulators = INIT_ACCUMULATORS;
-
-        let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
-        accumulate_block!(&mut accumulators, stripes, secret, $accum_stripe);
-
-        $accum_stripe(
-            &mut accumulators,
-            data.last_chunk().unwrap(),
-            secret_window(secret, secret.len() - STRIPE_LENGTH - 7),
-        );
-
-        accumulators
-    }};
-}
-
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
-        let accumulators = if $data.len() <= MAX_MEDIUM_LENGTH {
-            hash_medium_helper!($data, &secret, $accum_stripe)
-        } else {
-            hash_large_helper!($data, &secret, $scramble, $accum_stripe)
-        };
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -192,11 +164,7 @@ macro_rules! hash64_large_impl {
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
-        let accumulators = if $data.len() <= MAX_MEDIUM_LENGTH {
-            hash_medium_helper!($data, &secret, $accum_stripe)
-        } else {
-            hash_large_helper!($data, &secret, $scramble, $accum_stripe)
-        };
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
