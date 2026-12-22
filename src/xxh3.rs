@@ -108,7 +108,91 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
 
 macro_rules! accumulate_block {
     ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
-        for (i, stripe) in $stripes.iter().enumerate() {
+        let (groups, rest) = $stripes.as_chunks::<16>();
+        for (i, group) in groups.iter().enumerate() {
+            $accum_stripe(
+                $acc,
+                &group[0],
+                secret_window($secret, (16 * i + 0) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[1],
+                secret_window($secret, (16 * i + 1) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[2],
+                secret_window($secret, (16 * i + 2) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[3],
+                secret_window($secret, (16 * i + 3) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[4],
+                secret_window($secret, (16 * i + 4) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[5],
+                secret_window($secret, (16 * i + 5) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[6],
+                secret_window($secret, (16 * i + 6) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[7],
+                secret_window($secret, (16 * i + 7) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[8],
+                secret_window($secret, (16 * i + 8) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[9],
+                secret_window($secret, (16 * i + 9) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[10],
+                secret_window($secret, (16 * i + 10) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[11],
+                secret_window($secret, (16 * i + 11) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[12],
+                secret_window($secret, (16 * i + 12) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[13],
+                secret_window($secret, (16 * i + 13) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[14],
+                secret_window($secret, (16 * i + 14) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[15],
+                secret_window($secret, (16 * i + 15) * SECRET_CONSUME_RATE),
+            );
+        }
+        for (i, stripe) in rest.iter().enumerate() {
+            let i = 16 * groups.len() + i;
             $accum_stripe(
                 $acc,
                 stripe,
