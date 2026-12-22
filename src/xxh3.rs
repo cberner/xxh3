@@ -96,6 +96,10 @@ const DEFAULT_SECRET: [u8; 192] = [
     0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
 ];
 
+// Aligned to a cache line, so that storing it and loading its registers back touches only three lines
+#[repr(align(64))]
+struct AlignedSecret([u8; DEFAULT_SECRET.len()]);
+
 const PRIME32: [u64; 3] = [0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D];
 const PRIME64: [u64; 5] = [
     0x9E3779B185EBCA87,
@@ -193,8 +197,8 @@ macro_rules! accumulate_by_block {
 
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $accumulate:ident, $($functions:expr),+) => {{
-        let secret = $generate($seed);
-        let accumulators = $accumulate!($data, &secret, $($functions),+);
+        let secret = &AlignedSecret($generate($seed)).0;
+        let accumulators = $accumulate!($data, secret, $($functions),+);
 
         merge_accumulators(
             accumulators,
@@ -206,8 +210,8 @@ macro_rules! hash64_large_impl {
 
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $accumulate:ident, $($functions:expr),+) => {{
-        let secret = $generate($seed);
-        let accumulators = $accumulate!($data, &secret, $($functions),+);
+        let secret = &AlignedSecret($generate($seed)).0;
+        let accumulators = $accumulate!($data, secret, $($functions),+);
 
         let low = merge_accumulators(
             accumulators,
