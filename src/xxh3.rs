@@ -136,11 +136,6 @@ macro_rules! hash_large_helper {
             accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
             $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
-        #[allow(unused_unsafe)]
-        // SAFETY: last_block is the remainder of dividing the stripes into blocks
-        unsafe {
-            core::hint::assert_unchecked(last_block.len() < stripes_per_block);
-        }
         accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
 
         $accum_stripe(
