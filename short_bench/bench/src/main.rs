@@ -463,8 +463,9 @@ fn nop64(_: &[u8], seed: u64) -> u64 {
 fn nop128(_: &[u8], seed: u64) -> u128 {
     seed.into()
 }
+/// nop has no loops with inlined calls. Its results for those modes mean nothing
 fn unavailable(_: *const u8, _: usize, _: u64, _: usize) -> u64 {
-    unreachable!()
+    0
 }
 /// An empty function, to know what the harness itself costs
 fn nop() -> Variant {
