@@ -1101,6 +1101,7 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+#[inline(never)]
 fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -1335,6 +1336,7 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+#[inline(never)]
 fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
