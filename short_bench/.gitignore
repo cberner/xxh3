@@ -1,0 +1,8 @@
+/target*
+
+/variants
+/bench/src/variants.rs
+/bench/Cargo.toml
+/Cargo.lock
+/results
+__pycache__

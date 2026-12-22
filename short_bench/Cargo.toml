@@ -1,0 +1,12 @@
+# Standalone workspace: compares many versions of the crate in one process. See README.md
+[workspace]
+resolver = "3"
+members = ["bench", "variants/*"]
+
+# Exactly what a downstream user gets by default: no LTO, 16 codegen units
+[profile.release]
+debug = false
+
+# The tests are slow without optimizations. Overflow checks & debug assertions stay enabled
+[profile.test]
+opt-level = 1
