@@ -699,6 +699,43 @@ badly, before and after, see item 45. The shorter inputs of hash128 get slower f
 
 **Verdict**: **win for hash128, neutral for hash64** (latency 5% worse). In the final code, 129-240 bytes are out of line, so short inputs don't pay for it.
 
+### Item 44: first_chunk & last_chunk for 4-16 bytes
+
+Commit 83259b2.
+
+| function, mode | version | 0 | 1-3 | 4-8 | 9-16 | 17-32 | 33-64 | 65-96 | 97-128 | 129-240 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| hash64, throughput | baseline | 2.35 | 3.26 | 3.29 | 3.21 | 3.82 | 5.62 | 7.30 | 9.14 | 14.50 |
+| | i44 | 2.30 (0.995 ±0.018) | 3.27 (0.995 ±0.005) | 3.29 (1.001 ±0.003) | 3.20 (1.000 ±0.006) | 3.82 (0.997 ±0.003) | 5.62 (0.997 ±0.005) | 7.35 (0.999 ±0.008) | 9.14 (0.997 ±0.008) | 14.51 (1.001 ±0.003) |
+| hash64, latency (data) | baseline | 2.36 | 8.73 | 7.12 | 6.29 | 6.75 | 8.02 | 9.66 | 10.79 | 21.11 |
+| | i44 | 2.35 (0.995 ±0.017) | 8.73 (1.001 ±0.001) | 7.14 (1.000 ±0.001) | 6.28 (1.001 ±0.001) | 6.79 (0.999 ±0.001) | 8.01 (0.999 ±0.001) | 9.66 (0.998 ±0.002) | 10.72 (1.000 ±0.002) | 21.14 (1.000 ±0.001) |
+| hash128, throughput | baseline | 2.63 | 3.55 | 3.27 | 3.72 | 4.15 | 5.76 | 7.46 | 8.98 | 20.86 |
+| | i44 | 2.65 (0.995 ±0.009) | 3.54 (1.001 ±0.003) | 3.27 (1.004 ±0.009) | 3.73 (1.005 ±0.003) | 4.16 (1.000 ±0.004) | 5.76 (1.001 ±0.002) | 7.47 (1.001 ±0.003) | 8.98 (1.002 ±0.002) | 20.86 (1.005 ±0.005) |
+| hash128, latency (data) | baseline | 2.69 | 8.96 | 7.71 | 9.12 | 9.11 | 10.28 | 11.59 | 12.97 | 21.25 |
+| | i44 | 2.69 (1.010 ±0.008) | 8.96 (1.000 ±0.000) | 7.74 (1.001 ±0.001) | 9.21 (1.010 ±0.000) | 9.12 (1.000 ±0.001) | 10.29 (1.001 ±0.002) | 11.59 (0.998 ±0.003) | 12.96 (0.999 ±0.001) | 21.29 (1.004 ±0.004) |
+
+| function, mode | version | u0_16 | u1_32 | u0_128 | u0_240 | mix |
+|---|---|---|---|---|---|---|
+| hash64, random lengths | baseline | 7.58 | 9.60 | 12.80 | 20.40 | 10.32 |
+| | i44 | 7.62 (1.002 ±0.003) | 9.59 (1.003 ±0.004) | 12.75 (0.995 ±0.007) | 20.32 (0.997 ±0.005) | 10.32 (1.001 ±0.005) |
+| hash128, random lengths | baseline | 8.70 | 10.27 | 13.61 | 22.82 | 10.78 |
+| | i44 | 8.65 (1.002 ±0.005) | 10.23 (1.006 ±0.004) | 13.62 (1.002 ±0.003) | 23.06 (1.000 ±0.006) | 10.82 (1.004 ±0.004) |
+
+Instructions / conditional branches per call:
+
+| function | version | 0 | 1 | 4 | 8 | 9 | 16 |
+|---|---|---|---|---|---|---|---|
+| hash64 | baseline | 38 / 3 | 56 / 4 | 56 / 5 | 56 / 5 | 49 / 5 | 49 / 5 |
+| hash64 | i44 | 38 / 3 | 56 / 4 | 56 / 5 | 56 / 5 | 49 / 5 | 49 / 5 |
+| hash128 | baseline | 50 / 3 | 69 / 4 | 60 / 5 | 60 / 5 | 69 / 5 | 69 / 5 |
+| hash128 | i44 | 50 / 3 | 69 / 4 | 60 / 5 | 60 / 5 | 69 / 5 | 69 / 5 |
+
+Code size of the crate: baseline 14329 bytes; i44 +0.
+
+Asm: the baseline has no bounds check in these paths, since the tests of the length prove them. The instructions are the same.
+
+**Verdict**: **already done by LLVM**.
+
 ### Item 45: independent sums
 
 Commit 0486358.
@@ -743,43 +780,6 @@ between the rounds, which keeps LLVM from doing that: all of it is scalar.
 
 **Verdict**: i45 is a **small win** for 129-240 bytes. i45b is a **big win**. Its gain relies on the vectorizer's behavior, but it held with Rust 1.97, too.
 The baseline's code for aarch64 has no vector instructions besides those for large inputs, so I expect less there.
-
-### Item 44: first_chunk & last_chunk for 4-16 bytes
-
-Commit 83259b2.
-
-| function, mode | version | 0 | 1-3 | 4-8 | 9-16 | 17-32 | 33-64 | 65-96 | 97-128 | 129-240 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| hash64, throughput | baseline | 2.35 | 3.26 | 3.29 | 3.21 | 3.82 | 5.62 | 7.30 | 9.14 | 14.50 |
-| | i44 | 2.30 (0.995 ±0.018) | 3.27 (0.995 ±0.005) | 3.29 (1.001 ±0.003) | 3.20 (1.000 ±0.006) | 3.82 (0.997 ±0.003) | 5.62 (0.997 ±0.005) | 7.35 (0.999 ±0.008) | 9.14 (0.997 ±0.008) | 14.51 (1.001 ±0.003) |
-| hash64, latency (data) | baseline | 2.36 | 8.73 | 7.12 | 6.29 | 6.75 | 8.02 | 9.66 | 10.79 | 21.11 |
-| | i44 | 2.35 (0.995 ±0.017) | 8.73 (1.001 ±0.001) | 7.14 (1.000 ±0.001) | 6.28 (1.001 ±0.001) | 6.79 (0.999 ±0.001) | 8.01 (0.999 ±0.001) | 9.66 (0.998 ±0.002) | 10.72 (1.000 ±0.002) | 21.14 (1.000 ±0.001) |
-| hash128, throughput | baseline | 2.63 | 3.55 | 3.27 | 3.72 | 4.15 | 5.76 | 7.46 | 8.98 | 20.86 |
-| | i44 | 2.65 (0.995 ±0.009) | 3.54 (1.001 ±0.003) | 3.27 (1.004 ±0.009) | 3.73 (1.005 ±0.003) | 4.16 (1.000 ±0.004) | 5.76 (1.001 ±0.002) | 7.47 (1.001 ±0.003) | 8.98 (1.002 ±0.002) | 20.86 (1.005 ±0.005) |
-| hash128, latency (data) | baseline | 2.69 | 8.96 | 7.71 | 9.12 | 9.11 | 10.28 | 11.59 | 12.97 | 21.25 |
-| | i44 | 2.69 (1.010 ±0.008) | 8.96 (1.000 ±0.000) | 7.74 (1.001 ±0.001) | 9.21 (1.010 ±0.000) | 9.12 (1.000 ±0.001) | 10.29 (1.001 ±0.002) | 11.59 (0.998 ±0.003) | 12.96 (0.999 ±0.001) | 21.29 (1.004 ±0.004) |
-
-| function, mode | version | u0_16 | u1_32 | u0_128 | u0_240 | mix |
-|---|---|---|---|---|---|---|
-| hash64, random lengths | baseline | 7.58 | 9.60 | 12.80 | 20.40 | 10.32 |
-| | i44 | 7.62 (1.002 ±0.003) | 9.59 (1.003 ±0.004) | 12.75 (0.995 ±0.007) | 20.32 (0.997 ±0.005) | 10.32 (1.001 ±0.005) |
-| hash128, random lengths | baseline | 8.70 | 10.27 | 13.61 | 22.82 | 10.78 |
-| | i44 | 8.65 (1.002 ±0.005) | 10.23 (1.006 ±0.004) | 13.62 (1.002 ±0.003) | 23.06 (1.000 ±0.006) | 10.82 (1.004 ±0.004) |
-
-Instructions / conditional branches per call:
-
-| function | version | 0 | 1 | 4 | 8 | 9 | 16 |
-|---|---|---|---|---|---|---|---|
-| hash64 | baseline | 38 / 3 | 56 / 4 | 56 / 5 | 56 / 5 | 49 / 5 | 49 / 5 |
-| hash64 | i44 | 38 / 3 | 56 / 4 | 56 / 5 | 56 / 5 | 49 / 5 | 49 / 5 |
-| hash128 | baseline | 50 / 3 | 69 / 4 | 60 / 5 | 60 / 5 | 69 / 5 | 69 / 5 |
-| hash128 | i44 | 50 / 3 | 69 / 4 | 60 / 5 | 60 / 5 | 69 / 5 | 69 / 5 |
-
-Code size of the crate: baseline 14329 bytes; i44 +0.
-
-Asm: the baseline has no bounds check in these paths, since the tests of the length prove them. The instructions are the same.
-
-**Verdict**: **already done by LLVM**.
 
 ### Item 46: 1-3 bytes
 
@@ -862,7 +862,7 @@ offsets.
 
 i46's latency of 0.76x is only there together with the baseline's stack frame. In the final code, it's 0.94x. I don't know why it's that much.
 
-**Verdict**: i46k is a **small win** without a downside. i46m has the best latency (0.75x in the final code, too), but costs 9-12% with random lengths of 0-16
+**Verdict**: i46k is a **small win**. Its only cost is 1.2% of seed latency with hash128. i46m has the best latency (0.75x in the final code, too), but costs 9-12% with random lengths of 0-16
 bytes because of the mispredicted branches, so it isn't applied.
 
 ### Item 47: cold paths
