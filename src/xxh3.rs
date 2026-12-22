@@ -1004,5 +1004,25 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     )
 }
 
+// The private backends, so that a benchmark can compare all of them on one CPU. This isn't part of the
+// public API, and the pointers must only be called on a CPU which supports the backend's features
+#[cfg(feature = "__bench")]
+#[doc(hidden)]
+pub mod __bench {
+    pub type Hash64 = unsafe fn(&[u8], u64) -> u64;
+    pub type Hash128 = unsafe fn(&[u8], u64) -> u128;
+
+    pub const HASH64_GENERIC: Hash64 = super::hash64_large_generic;
+    pub const HASH128_GENERIC: Hash128 = super::hash128_large_generic;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    pub const HASH64_AVX2: Hash64 = super::hash64_large_avx2;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    pub const HASH128_AVX2: Hash128 = super::hash128_large_avx2;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    pub const HASH64_AVX512: Hash64 = super::hash64_large_avx512;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    pub const HASH128_AVX512: Hash128 = super::hash128_large_avx512;
+}
+
 #[cfg(test)]
 mod test;
