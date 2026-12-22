@@ -88,17 +88,6 @@ const DEFAULT_SECRET: [u8; 192] = [
     0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
 ];
 
-// Aligned to a cache line, so that as few loads as possible of the windows of the secret, which start
-// at multiples of SECRET_CONSUME_RATE, straddle two lines
-#[repr(C, align(64))]
-struct AlignedSecret {
-    secret: [u8; DEFAULT_SECRET.len()],
-}
-
-static ALIGNED_DEFAULT_SECRET: AlignedSecret = AlignedSecret {
-    secret: DEFAULT_SECRET,
-};
-
 const PRIME32: [u64; 3] = [0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D];
 const PRIME64: [u64; 5] = [
     0x9E3779B185EBCA87,
@@ -161,11 +150,8 @@ macro_rules! hash_large_helper {
 
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret = AlignedSecret {
-            secret: $generate($seed),
-        };
-        let secret = &secret.secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -177,11 +163,8 @@ macro_rules! hash64_large_impl {
 
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret = AlignedSecret {
-            secret: $generate($seed),
-        };
-        let secret = &secret.secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
@@ -536,7 +519,7 @@ fn gen_secret_avx2(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
     let simd_seed = _mm256_set_epi64x(xxh_i64, seed, xxh_i64, seed);
 
     let mut output = [0u8; DEFAULT_SECRET.len()];
-    let (default_secret, _) = ALIGNED_DEFAULT_SECRET.secret.as_chunks::<32>();
+    let (default_secret, _) = DEFAULT_SECRET.as_chunks::<32>();
     let (output_chunks, _) = output.as_chunks_mut::<32>();
     for (input, output) in default_secret.iter().zip(output_chunks) {
         let s = load_bytes_avx2(input);
@@ -559,7 +542,7 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
     let simd_seed = _mm512_set_epi64(xxh_i64, seed, xxh_i64, seed, xxh_i64, seed, xxh_i64, seed);
 
     let mut output = [0u8; DEFAULT_SECRET.len()];
-    let (default_secret, _) = ALIGNED_DEFAULT_SECRET.secret.as_chunks::<64>();
+    let (default_secret, _) = DEFAULT_SECRET.as_chunks::<64>();
     let (output_chunks, _) = output.as_chunks_mut::<64>();
     for (input, output) in default_secret.iter().zip(output_chunks) {
         let s = load_bytes_avx512(input);
