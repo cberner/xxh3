@@ -202,6 +202,12 @@ fn large_input_implementations() -> Vec<Implementation> {
             });
         }
     }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    implementations.push(Implementation {
+        name: "wasm",
+        hash64: hash64_large_wasm,
+        hash128: hash128_large_wasm,
+    });
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         if is_aarch64_feature_detected!("neon") {
