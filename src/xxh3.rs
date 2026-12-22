@@ -88,6 +88,11 @@ const DEFAULT_SECRET: [u8; 192] = [
     0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
 ];
 
+#[repr(align(64))]
+struct Aligned([u8; DEFAULT_SECRET.len()]);
+// Loading the secret is faster if it's not split across more cache lines than necessary
+static ALIGNED_DEFAULT_SECRET: Aligned = Aligned(DEFAULT_SECRET);
+
 const PRIME32: [u64; 3] = [0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D];
 const PRIME64: [u64; 5] = [
     0x9E3779B185EBCA87,
@@ -197,7 +202,7 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
         hash64_0to240(data, &DEFAULT_SECRET, seed)
     } else if seed == 0 {
         // Adding a seed of 0 to the default secret doesn't change it
-        hash64_with_secret(data, &DEFAULT_SECRET)
+        hash64_with_secret(data, &ALIGNED_DEFAULT_SECRET.0)
     } else {
         hash64_seeded(data, seed)
     }
@@ -238,7 +243,7 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
         hash128_0to240(data, &DEFAULT_SECRET, seed)
     } else if seed == 0 {
         // Adding a seed of 0 to the default secret doesn't change it
-        hash128_with_secret(data, &DEFAULT_SECRET)
+        hash128_with_secret(data, &ALIGNED_DEFAULT_SECRET.0)
     } else {
         hash128_seeded(data, seed)
     }
@@ -1154,7 +1159,7 @@ macro_rules! hash_large {
         $($unsafe)? fn $hash(data: &[u8], seed: u64) -> $output {
             #[allow(unused_unsafe)]
             if seed == 0 {
-                let secret = &DEFAULT_SECRET;
+                let secret = &ALIGNED_DEFAULT_SECRET.0;
                 // SAFETY: the caller checked that the CPU supports the backend
                 let accumulators = unsafe { $accumulate(data, secret) };
                 $finish(&accumulators, secret, data.len())
