@@ -393,7 +393,7 @@ fn scramble_accumulators_avx2(
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512dq")]
+#[target_feature(enable = "avx512f")]
 fn scramble_accumulators_avx512(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
@@ -778,7 +778,7 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512dq")]
+#[target_feature(enable = "avx512f")]
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -993,7 +993,7 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f,avx512dq")]
+#[target_feature(enable = "avx512f")]
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
