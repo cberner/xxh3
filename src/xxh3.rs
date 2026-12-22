@@ -188,12 +188,12 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
+            if x86_feature_detected!("avx512f") && x86_feature_detected!("bmi2") {
+                // SAFETY: the CPU supports AVX-512F & BMI2, the only features this enables
                 return unsafe { hash64_large_avx512(data, seed) };
             }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+            if x86_feature_detected!("avx2") && x86_feature_detected!("bmi2") {
+                // SAFETY: the CPU supports AVX2 & BMI2, the only features this enables
                 return unsafe { hash64_large_avx2(data, seed) };
             }
         }
@@ -215,12 +215,12 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
+            if x86_feature_detected!("avx512f") && x86_feature_detected!("bmi2") {
+                // SAFETY: the CPU supports AVX-512F & BMI2, the only features this enables
                 return unsafe { hash128_large_avx512(data, seed) };
             }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+            if x86_feature_detected!("avx2") && x86_feature_detected!("bmi2") {
+                // SAFETY: the CPU supports AVX2 & BMI2, the only features this enables
                 return unsafe { hash128_large_avx2(data, seed) };
             }
         }
@@ -766,7 +766,7 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi2")]
 fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -778,7 +778,7 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
+#[target_feature(enable = "avx512f,bmi2")]
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -981,7 +981,7 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,bmi2")]
 fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
@@ -993,7 +993,7 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
+#[target_feature(enable = "avx512f,bmi2")]
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
