@@ -106,22 +106,45 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
     secret[offset..].first_chunk().unwrap()
 }
 
+// Every window of the secret that a block uses, each in its own cache line, so that no load of one
+// straddles two lines
+#[repr(align(64))]
+struct SecretWindows([[u8; STRIPE_LENGTH]; 16]);
+
+impl SecretWindows {
+    const fn new(secret: &[u8; DEFAULT_SECRET.len()]) -> Self {
+        let mut windows = [[0; STRIPE_LENGTH]; 16];
+        let mut i = 0;
+        while i < windows.len() {
+            let (_, window) = secret.split_at(i * SECRET_CONSUME_RATE);
+            windows[i] = *window.first_chunk().unwrap();
+            i += 1;
+        }
+        SecretWindows(windows)
+    }
+}
+
+static DEFAULT_SECRET_WINDOWS: SecretWindows = SecretWindows::new(&DEFAULT_SECRET);
+
 macro_rules! accumulate_block {
-    ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
-        for (i, stripe) in $stripes.iter().enumerate() {
-            $accum_stripe(
-                $acc,
-                stripe,
-                secret_window($secret, i * SECRET_CONSUME_RATE),
-            );
+    ($acc:expr, $stripes:expr, $windows:expr, $accum_stripe:expr) => {{
+        for (stripe, window) in $stripes.iter().zip(&$windows.0) {
+            $accum_stripe($acc, stripe, window);
         }
     }};
 }
 
 macro_rules! hash_large_helper {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $secret:expr, $seed:expr, $scramble:expr, $accum_stripe:expr) => {{
         let data: &[u8] = $data;
         let secret: &[u8] = $secret;
+        let expanded;
+        let windows = if $seed == 0 {
+            &DEFAULT_SECRET_WINDOWS
+        } else {
+            expanded = SecretWindows::new($secret);
+            &expanded
+        };
         let mut accumulators = INIT_ACCUMULATORS;
 
         let stripes_per_block = (secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
@@ -133,10 +156,10 @@ macro_rules! hash_large_helper {
         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
         let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
         for block in full_blocks.chunks_exact(stripes_per_block) {
-            accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
+            accumulate_block!(&mut accumulators, block, windows, $accum_stripe);
             $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
-        accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
+        accumulate_block!(&mut accumulators, last_block, windows, $accum_stripe);
 
         $accum_stripe(
             &mut accumulators,
@@ -151,7 +174,7 @@ macro_rules! hash_large_helper {
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
-        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
+        let accumulators = hash_large_helper!($data, &secret, $seed, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -164,7 +187,7 @@ macro_rules! hash64_large_impl {
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
-        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
+        let accumulators = hash_large_helper!($data, &secret, $seed, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
