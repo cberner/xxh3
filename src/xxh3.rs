@@ -957,6 +957,7 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "sse2")]
+#[inline(never)]
 fn hash64_large_sse2(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -1182,6 +1183,7 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "sse2")]
+#[inline(never)]
 fn hash128_large_sse2(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
