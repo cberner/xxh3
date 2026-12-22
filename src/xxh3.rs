@@ -283,19 +283,6 @@ fn merge_accumulators(
     xxh3_avalanche(result)
 }
 
-// How far ahead of the stripe being hashed to prefetch
-const PREFETCH_DISTANCE: usize = 1024;
-
-// Prefetches the input a fixed distance after a stripe. That may be past the end of the input
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline]
-#[target_feature(enable = "sse")]
-fn prefetch_after(stripe: &[u8; STRIPE_LENGTH]) {
-    let address = stripe.as_ptr().wrapping_add(PREFETCH_DISTANCE);
-    // SAFETY: a prefetch is only a hint. It never faults, so any address is fine
-    unsafe { _mm_prefetch::<_MM_HINT_T0>(address.cast()) };
-}
-
 // Load & store helpers for the SIMD backends. They're the only code in those backends that needs
 // an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic reads
 // or writes, and the array type is aligned at least as much as the intrinsic requires
@@ -601,7 +588,6 @@ fn accumulate_stripe_avx2(
     data: &[u8; STRIPE_LENGTH],
     secret: &[u8; STRIPE_LENGTH],
 ) {
-    prefetch_after(data);
     let (accumulators, _) = accumulators.as_chunks_mut::<4>();
     let (data, _) = data.as_chunks::<32>();
     let (secret, _) = secret.as_chunks::<32>();
@@ -629,7 +615,6 @@ fn accumulate_stripe_avx512(
     data: &[u8; STRIPE_LENGTH],
     secret: &[u8; STRIPE_LENGTH],
 ) {
-    prefetch_after(data);
     let x = load_bytes_avx512(data);
     let s = load_bytes_avx512(secret);
 
