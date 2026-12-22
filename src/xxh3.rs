@@ -803,6 +803,25 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
+fn gen_secret_neon(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
+    let simd_seed = load_u64s_neon(&[seed, 0u64.wrapping_sub(seed)]);
+
+    let mut output = [0u8; DEFAULT_SECRET.len()];
+    let (default_secret, _) = DEFAULT_SECRET.as_chunks::<16>();
+    let (output_chunks, _) = output.as_chunks_mut::<16>();
+    for (input, output) in default_secret.iter().zip(output_chunks) {
+        let mut words = [0; 2];
+        store_u64s_neon(&mut words, vaddq_u64(load_bytes_neon(input), simd_seed));
+        let (output, _) = output.as_chunks_mut::<8>();
+        output[0] = words[0].to_le_bytes();
+        output[1] = words[1].to_le_bytes();
+    }
+
+    output
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 fn accumulate_stripe_neon(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
@@ -1085,7 +1104,7 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
         seed,
-        gen_secret_generic,
+        gen_secret_neon,
         scramble_accumulators_neon,
         accumulate_stripe_neon
     )
@@ -1319,7 +1338,7 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
         seed,
-        gen_secret_generic,
+        gen_secret_neon,
         scramble_accumulators_neon,
         accumulate_stripe_neon
     )

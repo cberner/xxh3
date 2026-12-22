@@ -364,21 +364,30 @@ fn unaligned_large_inputs() {
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))]
 #[test]
 fn simd_secret_generation() {
     for &seed in SEEDS {
         let expected = gen_secret_generic(seed);
+        #[cfg(target_arch = "aarch64")]
+        if is_aarch64_feature_detected!("neon") {
+            // SAFETY: the CPU supports NEON
+            let secret = unsafe { gen_secret_neon(seed) };
+            assert_eq!(secret, expected, "neon seed={seed:#x}");
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if is_x86_feature_detected!("sse2") {
             // SAFETY: the CPU supports SSE2
             let secret = unsafe { gen_secret_sse2(seed) };
             assert_eq!(secret, expected, "sse2 seed={seed:#x}");
         }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if is_x86_feature_detected!("avx2") {
             // SAFETY: the CPU supports AVX2
             let secret = unsafe { gen_secret_avx2(seed) };
             assert_eq!(secret, expected, "avx2 seed={seed:#x}");
         }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if is_x86_feature_detected!("avx512f") {
             // SAFETY: the CPU supports AVX-512F
             let secret = unsafe { gen_secret_avx512(seed) };
