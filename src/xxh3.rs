@@ -599,7 +599,7 @@ fn accumulate_avx2(
 ) -> (__m256i, __m256i) {
     let x = load_bytes_avx2(data);
     let z = _mm256_xor_si256(x, load_bytes_avx2(secret));
-    let z_high = _mm256_shuffle_epi32::<49>(z);
+    let z_high = _mm256_srli_epi64::<32>(z);
     (
         _mm256_add_epi64(products, _mm256_mul_epu32(z, z_high)),
         _mm256_add_epi64(inputs, x),
@@ -620,7 +620,7 @@ fn scramble_avx2(a: __m256i, secret: &[u8; 32]) -> __m256i {
 
     let b = _mm256_xor_si256(a, _mm256_srli_epi64::<47>(a));
     let c = _mm256_xor_si256(b, load_bytes_avx2(secret));
-    let c_high = _mm256_shuffle_epi32::<49>(c);
+    let c_high = _mm256_srli_epi64::<32>(c);
 
     let low = _mm256_mul_epu32(c, simd_prime);
     let high = _mm256_mul_epu32(c_high, simd_prime);
