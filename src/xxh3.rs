@@ -21,7 +21,7 @@
 // SOFTWARE.
 
 // Unsafe code in this module is limited to:
-// * the load & store helpers of each SIMD backend, which take references to arrays of exactly
+// * the load, store & prefetch helpers of each SIMD backend, which take references to arrays of exactly
 //   the size the intrinsic reads or writes
 // * calls to the target_feature functions of each SIMD backend, which happen only after
 //   detecting that the CPU supports those features
@@ -74,6 +74,11 @@ const SECRET_CONSUME_RATE: usize = 8;
 const STRIPES_PER_BLOCK: usize = (DEFAULT_SECRET.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
 // The offset in the secret of the window for the last stripe of the input
 const LAST_WINDOW: usize = DEFAULT_SECRET.len() - STRIPE_LENGTH - 7;
+
+// How many blocks ahead of the one being hashed the SIMD backends prefetch. The hardware prefetchers
+// alone don't keep up with them, once the input isn't in the L1 cache
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+const PREFETCH_BLOCKS: usize = 3;
 
 const MIN_SECRET_SIZE: usize = 136;
 const DEFAULT_SECRET: [u8; 192] = [
@@ -321,7 +326,7 @@ fn merge_accumulators(
     xxh3_avalanche(result)
 }
 
-// Load & store helpers for the SIMD backends. They're the only code in those backends that needs
+// Load, store & prefetch helpers for the SIMD backends. They're the only code in those backends that needs
 // an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic reads
 // or writes, and the array type is aligned at least as much as the intrinsic requires
 
@@ -379,6 +384,13 @@ fn load_u64s_avx512(values: &[u64; 8]) -> __m512i {
 fn store_u64s_avx512(values: &mut [u64; 8], value: __m512i) {
     // SAFETY: values is valid for a 64 byte write, and storeu has no alignment requirement
     unsafe { _mm512_storeu_si512(values.as_mut_ptr().cast(), value) }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse")]
+fn prefetch(stripe: &[u8; STRIPE_LENGTH]) {
+    // SAFETY: a prefetch is only a hint to the CPU, and the address is valid
+    unsafe { _mm_prefetch::<_MM_HINT_T0>(stripe.as_ptr().cast()) };
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -628,13 +640,16 @@ fn accumulate_blocks_avx2(
         load_u64s_avx2(&accumulators[1]),
     ];
 
-    for block in blocks {
+    for (i, block) in blocks.iter().enumerate() {
+        // When there's no block that far ahead, prefetching this one instead does no harm
+        let ahead = blocks.get(i + PREFETCH_BLOCKS).unwrap_or(block);
         let mut inputs = [_mm256_setzero_si256(); 2];
         // Unrolled by hand, as the compiler doesn't do it. Unrolling all 16 stripes would need more
         // registers than AVX2 has
         for (group, stripes) in block.as_chunks::<8>().0.iter().enumerate() {
             macro_rules! accumulate_stripes {
                 ($($i:literal)*) => {$(
+                    prefetch(&ahead[8 * group + $i]);
                     let (stripe, _) = stripes[$i].as_chunks::<32>();
                     let window = secret_window(secret, (8 * group + $i) * SECRET_CONSUME_RATE);
                     let (window, _) = window.as_chunks::<32>();
@@ -770,11 +785,14 @@ fn accumulate_blocks_avx512(
     let mut products = load_u64s_avx512(accumulators);
     let (windows, scramble_secret) = secret_windows_avx512(secret);
 
-    for block in blocks {
+    for (i, block) in blocks.iter().enumerate() {
+        // When there's no block that far ahead, prefetching this one instead does no harm
+        let ahead = blocks.get(i + PREFETCH_BLOCKS).unwrap_or(block);
         let mut inputs = _mm512_setzero_si512();
         // Unrolled by hand, so that the windows stay in registers
         macro_rules! accumulate_stripes {
             ($($i:literal)*) => {$(
+                prefetch(&ahead[$i]);
                 (products, inputs) =
                     accumulate_avx512(products, inputs, &block[$i], windows[$i]);
             )*};
