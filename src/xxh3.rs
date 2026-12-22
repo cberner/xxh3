@@ -108,10 +108,7 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
 
 macro_rules! accumulate_block {
     ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
-        // There are never more stripes than this. It tells the compiler that every window is in
-        // bounds
-        let windows = ($secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
-        for (i, stripe) in $stripes.iter().take(windows).enumerate() {
+        for (i, stripe) in $stripes.iter().enumerate() {
             $accum_stripe(
                 $acc,
                 stripe,
