@@ -743,6 +743,17 @@ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     }
 }
 
+// Not inlined into the public function, as then every call would set up the stack frame this needs, and
+// spill the arguments, even for short inputs
+#[cfg_attr(
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ),
+    cold
+)]
+#[inline(never)]
 fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -958,6 +969,15 @@ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     }
 }
 
+#[cfg_attr(
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ),
+    cold
+)]
+#[inline(never)]
 fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
