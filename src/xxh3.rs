@@ -518,16 +518,17 @@ fn gen_secret_avx2(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
 
     let simd_seed = _mm256_set_epi64x(xxh_i64, seed, xxh_i64, seed);
 
-    let mut output = [0u8; DEFAULT_SECRET.len()];
     let (default_secret, _) = DEFAULT_SECRET.as_chunks::<32>();
-    let (output_chunks, _) = output.as_chunks_mut::<32>();
-    for (input, output) in default_secret.iter().zip(output_chunks) {
-        let s = load_bytes_avx2(input);
-        let x = _mm256_add_epi64(s, simd_seed);
-        store_bytes_avx2(output, x);
-    }
-
-    output
+    let vectors: [__m256i; 6] = [
+        _mm256_add_epi64(load_bytes_avx2(&default_secret[0]), simd_seed),
+        _mm256_add_epi64(load_bytes_avx2(&default_secret[1]), simd_seed),
+        _mm256_add_epi64(load_bytes_avx2(&default_secret[2]), simd_seed),
+        _mm256_add_epi64(load_bytes_avx2(&default_secret[3]), simd_seed),
+        _mm256_add_epi64(load_bytes_avx2(&default_secret[4]), simd_seed),
+        _mm256_add_epi64(load_bytes_avx2(&default_secret[5]), simd_seed),
+    ];
+    // SAFETY: both types are 192 bytes of plain data
+    unsafe { core::mem::transmute::<[__m256i; 6], [u8; DEFAULT_SECRET.len()]>(vectors) }
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -541,16 +542,14 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
 
     let simd_seed = _mm512_set_epi64(xxh_i64, seed, xxh_i64, seed, xxh_i64, seed, xxh_i64, seed);
 
-    let mut output = [0u8; DEFAULT_SECRET.len()];
     let (default_secret, _) = DEFAULT_SECRET.as_chunks::<64>();
-    let (output_chunks, _) = output.as_chunks_mut::<64>();
-    for (input, output) in default_secret.iter().zip(output_chunks) {
-        let s = load_bytes_avx512(input);
-        let x = _mm512_add_epi64(s, simd_seed);
-        store_bytes_avx512(output, x);
-    }
-
-    output
+    let vectors: [__m512i; 3] = [
+        _mm512_add_epi64(load_bytes_avx512(&default_secret[0]), simd_seed),
+        _mm512_add_epi64(load_bytes_avx512(&default_secret[1]), simd_seed),
+        _mm512_add_epi64(load_bytes_avx512(&default_secret[2]), simd_seed),
+    ];
+    // SAFETY: both types are 192 bytes of plain data
+    unsafe { core::mem::transmute::<[__m512i; 3], [u8; DEFAULT_SECRET.len()]>(vectors) }
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
