@@ -735,16 +735,22 @@ fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
 }
 
 fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
-    let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
-    let iterations = (data.len() - 1) / 32;
-    for i in (0..=iterations).rev() {
-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[32 * i..], seed));
-        result = result.wrapping_add(mix16(
-            &data[data.len() - 16 * (i + 1)..],
-            &secret[32 * i + 16..],
-            seed,
-        ));
+    let len = data.len();
+    let mut result = PRIME64[0].wrapping_mul(len as u64);
+    if len > 32 {
+        if len > 64 {
+            if len > 96 {
+                result = result.wrapping_add(mix16(&data[48..], &secret[96..], seed));
+                result = result.wrapping_add(mix16(&data[len - 64..], &secret[112..], seed));
+            }
+            result = result.wrapping_add(mix16(&data[32..], &secret[64..], seed));
+            result = result.wrapping_add(mix16(&data[len - 48..], &secret[80..], seed));
+        }
+        result = result.wrapping_add(mix16(&data[16..], &secret[32..], seed));
+        result = result.wrapping_add(mix16(&data[len - 32..], &secret[48..], seed));
     }
+    result = result.wrapping_add(mix16(data, secret, seed));
+    result = result.wrapping_add(mix16(&data[len - 16..], &secret[16..], seed));
     xxh3_avalanche(result)
 }
 
