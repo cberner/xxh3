@@ -22,3 +22,5 @@ Example:
     /tmp/ab/bench verify backends=avx512,avx2,generic
     for i in 1 2 3 4 5; do taskset -c 2 /tmp/ab/bench time out=/tmp/ab/$i.csv; done
     ./bench_ab/analyze.py /tmp/ab/*.csv
+
+`REPORT.md` has the results for the AVX2 & AVX-512 stripe loops, and `results/` the data behind it.
