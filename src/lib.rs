@@ -16,9 +16,10 @@
 #![allow(clippy::wildcard_imports)]
 #![allow(clippy::unreadable_literal)]
 #![allow(clippy::similar_names)]
+#![allow(clippy::inline_always)]
 
 mod xxh3;
-pub use crate::xxh3::{hash64_with_seed, hash128_with_seed};
+pub use crate::xxh3::{hash64, hash64_with_seed, hash128, hash128_with_seed};
 
 #[cfg(feature = "__bench")]
 #[doc(hidden)]
