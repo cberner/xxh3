@@ -1,0 +1,128 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -651,7 +651,7 @@
+     xxh64_avalanche(result)
+ }
+ 
+-fn hash64_1to3(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_1to3(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u64 {
+     let x1 = u32::from(data[0]);
+     let x2 = u32::from(data[data.len() >> 1]);
+     let x3 = u32::from(*data.last().unwrap());
+@@ -665,7 +665,7 @@
+     xxh64_avalanche(result)
+ }
+ 
+-fn hash64_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u64 {
++fn hash64_4to8(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], mut seed: u64) -> u64 {
+     #[allow(clippy::cast_possible_truncation)]
+     let truncate_seed = seed as u32;
+     seed ^= u64::from(truncate_seed.swap_bytes()) << 32;
+@@ -676,7 +676,7 @@
+     rrmxmx(x ^ s, data.len() as u64)
+ }
+ 
+-fn hash64_9to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_9to16(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u64 {
+     let s1 = (get_u64(secret, 3) ^ get_u64(secret, 4)).wrapping_add(seed);
+     let s2 = (get_u64(secret, 5) ^ get_u64(secret, 6)).wrapping_sub(seed);
+     let x1 = get_u64(data, 0) ^ s1;
+@@ -688,7 +688,7 @@
+     xxh3_avalanche(result)
+ }
+ 
+-fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_0to16(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u64 {
+     if data.is_empty() {
+         hash64_0(secret, seed)
+     } else if data.len() < 4 {
+@@ -700,7 +700,7 @@
+     }
+ }
+ 
+-fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_17to128(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+     let iterations = (data.len() - 1) / 32;
+     for i in (0..=iterations).rev() {
+@@ -714,7 +714,7 @@
+     xxh3_avalanche(result)
+ }
+ 
+-fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_129to240(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+     for i in 0..8 {
+         result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
+@@ -733,7 +733,7 @@
+     xxh3_avalanche(result)
+ }
+ 
+-fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_0to240(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u64 {
+     if data.len() <= 16 {
+         hash64_0to16(data, secret, seed)
+     } else if data.len() <= 128 {
+@@ -795,7 +795,7 @@
+     high | low
+ }
+ 
+-fn hash128_1to3(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_1to3(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u128 {
+     let x1 = u32::from(data[0]);
+     let x2 = u32::from(data[data.len() >> 1]);
+     let x3 = u32::from(*data.last().unwrap());
+@@ -811,7 +811,7 @@
+     high | low
+ }
+ 
+-fn hash128_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u128 {
++fn hash128_4to8(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], mut seed: u64) -> u128 {
+     #[allow(clippy::cast_possible_truncation)]
+     let truncate_seed = seed as u32;
+     seed ^= u64::from(truncate_seed.swap_bytes()) << 32;
+@@ -840,7 +840,7 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
+-fn hash128_9to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_9to16(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u128 {
+     let s_low = (get_u64(secret, 4) ^ get_u64(secret, 5)).wrapping_sub(seed);
+     let s_high = (get_u64(secret, 6) ^ get_u64(secret, 7)).wrapping_add(seed);
+     let x_low = get_u64(data, 0);
+@@ -868,7 +868,7 @@
+     (u128::from(r2_high) << 64) | u128::from(r2_low)
+ }
+ 
+-fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_0to16(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u128 {
+     if data.is_empty() {
+         hash128_0(secret, seed)
+     } else if data.len() < 4 {
+@@ -880,7 +880,7 @@
+     }
+ }
+ 
+-fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_17to128(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u128 {
+     let len = data.len();
+     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
+     if len > 32 {
+@@ -904,7 +904,7 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
+-fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_129to240(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u128 {
+     let len = data.len();
+     let iterations = len / 32;
+     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
+@@ -948,7 +948,7 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
+-fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_0to240(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()], seed: u64) -> u128 {
+     if data.len() <= 16 {
+         hash128_0to16(data, secret, seed)
+     } else if data.len() <= 128 {
