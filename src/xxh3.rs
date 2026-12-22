@@ -756,17 +756,27 @@ fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
 
 #[inline(never)]
 fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+    let (first, rest) = data.split_first_chunk::<128>().unwrap();
+    let (first, _) = first.as_chunks::<16>();
+    let (first_secrets, _) = secret.as_chunks::<16>();
+    let (rest, _) = rest.as_chunks::<16>();
+    let (rest_secrets, _) = secret[3..].as_chunks::<16>();
+
+    // The rounds after the first 128 bytes don't depend on the avalanche before them, so do both at
+    // once. If the first 8 rounds had a loop of their own, LLVM would unroll and vectorize it, only
+    // to move everything back into general purpose registers for the multiplications, which made
+    // this function slower by a third on x86_64
     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
-    for i in 0..8 {
-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
+    let mut rest_result = 0u64;
+    for (i, (data, secret)) in first.iter().zip(first_secrets).enumerate() {
+        result = result.wrapping_add(mix16(data, secret, seed));
+        if let Some(data) = rest.get(i) {
+            rest_result = rest_result.wrapping_add(mix16(data, &rest_secrets[i], seed));
+        }
     }
-    result = xxh3_avalanche(result);
-    let iterations = data.len() / 16;
-    for i in 8..iterations {
-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
-    }
+    result = xxh3_avalanche(result).wrapping_add(rest_result);
     result = result.wrapping_add(mix16(
-        &data[data.len() - 16..],
+        data.last_chunk::<16>().unwrap(),
         &secret[MIN_SECRET_SIZE - 17..],
         seed,
     ));
@@ -938,34 +948,27 @@ fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
 #[inline(never)]
 fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let len = data.len();
-    let iterations = len / 32;
     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
 
-    for i in 0..4 {
-        state = mix32(
-            state,
-            &data[32 * i..],
-            &data[32 * i + 16..],
-            &secret[32 * i..],
-            seed,
-        );
+    let (head, tail) = data.split_first_chunk::<128>().unwrap();
+    let (head, _) = head.as_chunks::<32>();
+    let (secrets, _) = secret.as_chunks::<32>();
+    for (data, secret) in head.iter().zip(secrets) {
+        state = mix32(state, &data[..16], &data[16..], secret, seed);
     }
     state.0 = xxh3_avalanche(state.0);
     state.1 = xxh3_avalanche(state.1);
 
-    for i in 4..iterations {
-        state = mix32(
-            state,
-            &data[32 * i..],
-            &data[32 * i + 16..],
-            &secret[3 + 32 * (i - 4)..],
-            seed,
-        );
+    let (tail, _) = tail.as_chunks::<32>();
+    let (secrets, _) = secret[3..].as_chunks::<32>();
+    for (data, secret) in tail.iter().zip(secrets) {
+        state = mix32(state, &data[..16], &data[16..], secret, seed);
     }
+    let last = data.last_chunk::<32>().unwrap();
     state = mix32(
         state,
-        &data[len - 16..],
-        &data[len - 32..],
+        &last[16..],
+        &last[..16],
         &secret[MIN_SECRET_SIZE - 33..],
         0u64.wrapping_sub(seed),
     );
