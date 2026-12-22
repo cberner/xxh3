@@ -602,8 +602,9 @@ fn accumulate_stripe_avx2(
         let shuffled = _mm256_shuffle_epi32::<78>(x);
 
         let result = load_u64s_avx2(accumulator);
-        let result = _mm256_add_epi64(result, shuffled);
-        let result = _mm256_add_epi64(result, product);
+        // Adding these two first keeps the chain of dependent adds, from stripe to stripe, short
+        let sum = _mm256_add_epi64(shuffled, product);
+        let result = _mm256_add_epi64(result, sum);
         store_u64s_avx2(accumulator, result);
     }
 }
@@ -625,8 +626,9 @@ fn accumulate_stripe_avx512(
     let shuffled = _mm512_shuffle_epi32::<78>(x);
 
     let result = load_u64s_avx512(accumulators);
-    let result = _mm512_add_epi64(result, shuffled);
-    let result = _mm512_add_epi64(result, product);
+    // Adding these two first keeps the chain of dependent adds, from stripe to stripe, short
+    let sum = _mm512_add_epi64(shuffled, product);
+    let result = _mm512_add_epi64(result, sum);
     store_u64s_avx512(accumulators, result);
 }
 
