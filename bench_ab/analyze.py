@@ -10,6 +10,7 @@ builds as well as the timer noise."""
 import argparse
 import sys
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -31,44 +32,51 @@ def load(paths, by_stack=False):
                 head, *cols = line.rstrip("\n").split(";")
                 b, w, seed, ln, align, shift, _ = head.split(",")
                 key = (b, int(w), int(seed), int(ln), int(align), int(shift) if by_stack else 0)
-                cells[key].append((path, np.array([np.fromstring(c, sep=" ") for c in cols])))
+                cells[key].append((path, np.array([c.split() for c in cols], dtype=float)))
     return cells, names, info
 
 
-def boot(launches, i, base, n, rng):
-    """Bootstrap samples of the log ratio of variant i to the baseline"""
+def boot(args):
+    """Bootstraps one cell. Returns, per variant, the log time of every launch, the log ratio to the
+    baseline of every launch, and the bootstrap samples of the mean log ratio"""
+    launches, b, n, seed = args
+    rng = np.random.default_rng(seed)
+    times = np.array([np.log(np.median(x, 1)) for x in launches])
     per = []
     for xs in launches:
+        # The same rounds for all variants, since a round's times are correlated
         idx = rng.integers(0, xs.shape[1], (n, xs.shape[1]))
-        per.append(np.log(np.median(xs[i][idx], 1)) - np.log(np.median(xs[base][idx], 1)))
-    per = np.array(per)
-    pick = rng.integers(0, len(per), (n, len(per)))
-    return per[pick, np.arange(n)[:, None]].mean(1), per
+        medians = np.log(np.median(xs[:, idx].astype(np.float32), axis=2))
+        per.append(medians - medians[b])
+    # The same launches for all cells: what a launch has in common, like the code layout, doesn't average
+    # out over cells
+    pick = np.random.default_rng(0).integers(0, len(per), (n, len(per)))
+    samples = np.array(per)[pick, :, np.arange(n)[:, None]].mean(1).T
+    return times, times - times[:, [b]], samples
 
 
 def summarise(cells, names, base="base", n=1000, group=None, seed=1):
     """Yields (group key, variant, ns, base ns, ratio, low, high, per launch ratios)"""
-    rng = np.random.default_rng(seed)
     b = names.index(base)
+    keys = list(cells)
+    jobs = [([x for _, x in cells[k]], b, n, seed + i) for i, k in enumerate(keys)]
+    with ProcessPoolExecutor() as pool:
+        results = list(pool.map(boot, jobs, chunksize=4))
     groups = defaultdict(list)
-    for key, runs in cells.items():
-        groups[tuple(k if group is None or KEYS[i] in group else "*" for i, k in enumerate(key))].append(runs)
-    order = {"avx512": 0, "avx2": 1, "generic": 2}
+    for key, result in zip(keys, results):
+        g = tuple(k if group is None or KEYS[i] in group else "*" for i, k in enumerate(key))
+        groups[g].append(result)
+    order = {"avx512": 0, "avx2": 1, "generic": 2, "public": 3}
     for g in sorted(groups, key=lambda k: tuple(order.get(x, x) if x != "*" else -1 for x in k)):
+        members = groups[g]
+        launches = min(len(ratios) for _, ratios, _ in members)
         for i, name in enumerate(names):
-            samples, points, ns, base_ns = [], [], [], []
-            for runs in groups[g]:
-                launches = [x for _, x in runs]
-                s, _ = boot(launches, i, b, n, rng)
-                samples.append(s)
-                points.append([np.log(np.median(x[i]) / np.median(x[b])) for x in launches])
-                ns.append(np.mean([np.log(np.median(x[i])) for x in launches]))
-                base_ns.append(np.mean([np.log(np.median(x[b])) for x in launches]))
-            mean = np.mean([np.mean(p) for p in points])
-            lo, hi = np.percentile(np.mean(samples, 0), [2.5, 97.5])
-            m = min(map(len, points))
-            per = np.exp(np.mean([p[:m] for p in points], 0))
-            yield g, name, np.exp(np.mean(ns)), np.exp(np.mean(base_ns)), *np.exp([mean, lo, hi]), per
+            ns = np.exp(np.mean([t[:, i].mean() for t, _, _ in members]))
+            base_ns = np.exp(np.mean([t[:, b].mean() for t, _, _ in members]))
+            ratio = np.exp(np.mean([r[:, i].mean() for _, r, _ in members]))
+            lo, hi = np.exp(np.percentile(np.mean([s[i] for _, _, s in members], 0), [2.5, 97.5]))
+            per = np.exp(np.mean([r[:launches, i] for _, r, _ in members], 0))
+            yield g, name, ns, base_ns, ratio, lo, hi, per
 
 
 def main():

@@ -13,6 +13,7 @@ Compares any number of versions of this crate, of every SIMD backend, in one pro
   affects all versions alike. Run it pinned to a core with nothing else running, several times.
 * `OUT/bench count` counts the instructions of one call exactly, by single-stepping the CPU. It works for
   AVX-512, unlike valgrind. `OUT/bench call` makes calls to one version, for callgrind.
+* `backends=public` is the public API with its dispatch, instead of one backend.
 * `analyze.py FILE...` prints time ratios to the baseline with bootstrap 95% confidence intervals.
 
 Example:

@@ -19,11 +19,12 @@ pub type H128 = unsafe fn(&[u8], u64) -> u128;
 
 pub struct Variant {
     pub name: &'static str,
-    pub h64: [H64; 3],
-    pub h128: [H128; 3],
+    pub h64: [H64; 4],
+    pub h128: [H128; 4],
 }
 
-const BACKENDS: [&str; 3] = ["avx512", "avx2", "generic"];
+/// public is the public API, including the dispatch
+const BACKENDS: [&str; 4] = ["avx512", "avx2", "generic", "public"];
 
 #[derive(Clone, Copy)]
 enum Func {
