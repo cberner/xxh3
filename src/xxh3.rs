@@ -148,6 +148,11 @@ macro_rules! hash_large_helper {
     }};
 }
 
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
@@ -161,6 +166,11 @@ macro_rules! hash64_large_impl {
     }};
 }
 
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
@@ -185,54 +195,188 @@ macro_rules! hash128_large_impl {
 pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
     if data.len() <= 240 {
         hash64_0to240(data, &DEFAULT_SECRET, seed)
+    } else if seed == 0 {
+        // Adding a seed of 0 to the default secret doesn't change it
+        hash64_with_secret(data, &DEFAULT_SECRET)
     } else {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
-                return unsafe { hash64_large_avx512(data, seed) };
-            }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
-                return unsafe { hash64_large_avx2(data, seed) };
-            }
-        }
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-        {
-            if aarch64_feature_detected!("neon") {
-                // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
-                return unsafe { hash64_large_neon(data, seed) };
-            }
-        }
-        hash64_large_generic(data, seed)
+        hash64_seeded(data, seed)
     }
+}
+
+// The SIMD backends generate the secret in the same function that uses it, instead of using
+// accumulate_large, so that the compiler can keep it in registers for the merge step. Reading it
+// back from the stack is about 20% slower for the shortest inputs
+fn hash64_seeded(data: &[u8], seed: u64) -> u64 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU supports AVX-512F, the only feature hash64_seeded_avx512 enables
+            return unsafe { hash64_seeded_avx512(data, seed) };
+        }
+        if x86_feature_detected!("avx2") {
+            // SAFETY: the CPU supports AVX2, the only feature hash64_seeded_avx2 enables
+            return unsafe { hash64_seeded_avx2(data, seed) };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if aarch64_feature_detected!("neon") {
+            // SAFETY: the CPU supports NEON, the only feature hash64_seeded_neon enables
+            return unsafe { hash64_seeded_neon(data, seed) };
+        }
+    }
+    hash64_seeded_generic(data, seed)
+}
+
+fn hash64_with_secret(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()]) -> u64 {
+    finish64(&accumulate_large(data, secret), secret, data.len())
 }
 
 #[must_use]
 pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
     if data.len() <= 240 {
         hash128_0to240(data, &DEFAULT_SECRET, seed)
+    } else if seed == 0 {
+        // Adding a seed of 0 to the default secret doesn't change it
+        hash128_with_secret(data, &DEFAULT_SECRET)
     } else {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
-                return unsafe { hash128_large_avx512(data, seed) };
-            }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
-                return unsafe { hash128_large_avx2(data, seed) };
-            }
-        }
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-        {
-            if aarch64_feature_detected!("neon") {
-                // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
-                return unsafe { hash128_large_neon(data, seed) };
-            }
-        }
-        hash128_large_generic(data, seed)
+        hash128_seeded(data, seed)
     }
+}
+
+// See hash64_seeded
+fn hash128_seeded(data: &[u8], seed: u64) -> u128 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU supports AVX-512F, the only feature hash128_seeded_avx512 enables
+            return unsafe { hash128_seeded_avx512(data, seed) };
+        }
+        if x86_feature_detected!("avx2") {
+            // SAFETY: the CPU supports AVX2, the only feature hash128_seeded_avx2 enables
+            return unsafe { hash128_seeded_avx2(data, seed) };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if aarch64_feature_detected!("neon") {
+            // SAFETY: the CPU supports NEON, the only feature hash128_seeded_neon enables
+            return unsafe { hash128_seeded_neon(data, seed) };
+        }
+    }
+    hash128_seeded_generic(data, seed)
+}
+
+fn hash128_with_secret(data: &[u8], secret: &[u8; DEFAULT_SECRET.len()]) -> u128 {
+    finish128(&accumulate_large(data, secret), secret, data.len())
+}
+
+fn accumulate_large_generic(
+    data: &[u8],
+    secret: &[u8; DEFAULT_SECRET.len()],
+) -> [u64; INIT_ACCUMULATORS.len()] {
+    hash_large_helper!(
+        data,
+        secret,
+        scramble_accumulators_generic,
+        accumulate_stripe_generic
+    )
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+fn accumulate_large_neon(
+    data: &[u8],
+    secret: &[u8; DEFAULT_SECRET.len()],
+) -> [u64; INIT_ACCUMULATORS.len()] {
+    hash_large_helper!(
+        data,
+        secret,
+        scramble_accumulators_neon,
+        accumulate_stripe_neon
+    )
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+fn accumulate_large_avx2(
+    data: &[u8],
+    secret: &[u8; DEFAULT_SECRET.len()],
+) -> [u64; INIT_ACCUMULATORS.len()] {
+    hash_large_helper!(
+        data,
+        secret,
+        scramble_accumulators_avx2,
+        accumulate_stripe_avx2
+    )
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+fn accumulate_large_avx512(
+    data: &[u8],
+    secret: &[u8; DEFAULT_SECRET.len()],
+) -> [u64; INIT_ACCUMULATORS.len()] {
+    hash_large_helper!(
+        data,
+        secret,
+        scramble_accumulators_avx512,
+        accumulate_stripe_avx512
+    )
+}
+
+// Everything but the merge step at the end, which is the only difference between the 64-bit and
+// 128-bit hashes. The merge step is scalar code, and it's faster when it's compiled without AVX,
+// which is why it's not part of the SIMD functions
+fn accumulate_large(
+    data: &[u8],
+    secret: &[u8; DEFAULT_SECRET.len()],
+) -> [u64; INIT_ACCUMULATORS.len()] {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU supports AVX-512F, the only feature accumulate_large_avx512 enables
+            return unsafe { accumulate_large_avx512(data, secret) };
+        }
+        if x86_feature_detected!("avx2") {
+            // SAFETY: the CPU supports AVX2, the only feature accumulate_large_avx2 enables
+            return unsafe { accumulate_large_avx2(data, secret) };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if aarch64_feature_detected!("neon") {
+            // SAFETY: the CPU supports NEON, the only feature accumulate_large_neon enables
+            return unsafe { accumulate_large_neon(data, secret) };
+        }
+    }
+    accumulate_large_generic(data, secret)
+}
+
+fn finish64(
+    accumulators: &[u64; INIT_ACCUMULATORS.len()],
+    secret: &[u8; DEFAULT_SECRET.len()],
+    len: usize,
+) -> u64 {
+    merge_accumulators(
+        *accumulators,
+        &secret[11..],
+        PRIME64[0].wrapping_mul(len as u64),
+    )
+}
+
+fn finish128(
+    accumulators: &[u64; INIT_ACCUMULATORS.len()],
+    secret: &[u8; DEFAULT_SECRET.len()],
+    len: usize,
+) -> u128 {
+    let low = finish64(accumulators, secret, len);
+    let high = merge_accumulators(
+        *accumulators,
+        &secret[secret.len() - 64 - 11..],
+        !(PRIME64[1].wrapping_mul(len as u64)),
+    );
+    (u128::from(high) << 64) | u128::from(low)
 }
 
 fn get_u32(data: &[u8], i: usize) -> u32 {
@@ -743,19 +887,18 @@ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     }
 }
 
-fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
-    hash64_large_impl!(
-        data,
-        seed,
-        gen_secret_generic,
-        scramble_accumulators_generic,
-        accumulate_stripe_generic
+fn hash64_seeded_generic(data: &[u8], seed: u64) -> u64 {
+    let secret = gen_secret_generic(seed);
+    finish64(
+        &accumulate_large_generic(data, &secret),
+        &secret,
+        data.len(),
     )
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
-fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
+fn hash64_seeded_neon(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
         seed,
@@ -767,7 +910,7 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
+fn hash64_seeded_avx2(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
         seed,
@@ -779,7 +922,7 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
-fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
+fn hash64_seeded_avx512(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
         seed,
@@ -958,19 +1101,18 @@ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     }
 }
 
-fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        seed,
-        gen_secret_generic,
-        scramble_accumulators_generic,
-        accumulate_stripe_generic
+fn hash128_seeded_generic(data: &[u8], seed: u64) -> u128 {
+    let secret = gen_secret_generic(seed);
+    finish128(
+        &accumulate_large_generic(data, &secret),
+        &secret,
+        data.len(),
     )
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
-fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
+fn hash128_seeded_neon(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
         seed,
@@ -982,7 +1124,7 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
+fn hash128_seeded_avx2(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
         seed,
@@ -994,7 +1136,7 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
-fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
+fn hash128_seeded_avx512(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
         seed,
@@ -1003,6 +1145,116 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
         accumulate_stripe_avx512
     )
 }
+
+// What the public functions do for more than 240 bytes, with one backend. For the tests and the
+// harness
+#[cfg(any(test, feature = "__bench"))]
+macro_rules! hash_large {
+    ($hash:ident, $output:ty, $seeded:ident, $accumulate:ident, $finish:ident $(, $unsafe:tt)?) => {
+        $($unsafe)? fn $hash(data: &[u8], seed: u64) -> $output {
+            #[allow(unused_unsafe)]
+            if seed == 0 {
+                let secret = &DEFAULT_SECRET;
+                // SAFETY: the caller checked that the CPU supports the backend
+                let accumulators = unsafe { $accumulate(data, secret) };
+                $finish(&accumulators, secret, data.len())
+            } else {
+                // SAFETY: the caller checked that the CPU supports the backend
+                unsafe { $seeded(data, seed) }
+            }
+        }
+    };
+}
+#[cfg(any(test, feature = "__bench"))]
+hash_large!(
+    hash64_large_generic,
+    u64,
+    hash64_seeded_generic,
+    accumulate_large_generic,
+    finish64
+);
+#[cfg(any(test, feature = "__bench"))]
+hash_large!(
+    hash128_large_generic,
+    u128,
+    hash128_seeded_generic,
+    accumulate_large_generic,
+    finish128
+);
+#[cfg(all(
+    any(test, feature = "__bench"),
+    target_arch = "aarch64",
+    target_endian = "little"
+))]
+hash_large!(
+    hash64_large_neon,
+    u64,
+    hash64_seeded_neon,
+    accumulate_large_neon,
+    finish64,
+    unsafe
+);
+#[cfg(all(
+    any(test, feature = "__bench"),
+    target_arch = "aarch64",
+    target_endian = "little"
+))]
+hash_large!(
+    hash128_large_neon,
+    u128,
+    hash128_seeded_neon,
+    accumulate_large_neon,
+    finish128,
+    unsafe
+);
+#[cfg(all(
+    any(test, feature = "__bench"),
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+hash_large!(
+    hash64_large_avx2,
+    u64,
+    hash64_seeded_avx2,
+    accumulate_large_avx2,
+    finish64,
+    unsafe
+);
+#[cfg(all(
+    any(test, feature = "__bench"),
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+hash_large!(
+    hash128_large_avx2,
+    u128,
+    hash128_seeded_avx2,
+    accumulate_large_avx2,
+    finish128,
+    unsafe
+);
+#[cfg(all(
+    any(test, feature = "__bench"),
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+hash_large!(
+    hash64_large_avx512,
+    u64,
+    hash64_seeded_avx512,
+    accumulate_large_avx512,
+    finish64,
+    unsafe
+);
+#[cfg(all(
+    any(test, feature = "__bench"),
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+hash_large!(
+    hash128_large_avx512,
+    u128,
+    hash128_seeded_avx512,
+    accumulate_large_avx512,
+    finish128,
+    unsafe
+);
 
 // Entry points for the harness in bench_overhead/, which times each backend by itself. They're
 // here rather than in a module of their own so that they're in the same codegen unit as the
