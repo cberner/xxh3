@@ -293,6 +293,38 @@ fn core_ghz(tsc_ghz: f64) -> f64 {
     3.0 * N as f64 / (best as f64 / tsc_ghz)
 }
 
+/// The time of a loop which saturates the scalar ports, relative to that of a chain of multiplies. Only the
+/// first gets slower when another hardware thread of the same core is busy, and the core clock cancels
+/// out. A busy neighbor changes the ratios between versions, not only their times
+fn canary() -> f64 {
+    let t = start();
+    unsafe {
+        asm!(
+            "2:",
+            "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]",
+            "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]",
+            "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]",
+            "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]",
+            "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]", "lea {r}, [{b} + {b}]",
+            "dec {n}",
+            "jnz 2b",
+            r = out(reg) _, b = in(reg) 3u64, n = inout(reg) 600u64 => _,
+        );
+    }
+    let ports = stop() - t;
+    let t = start();
+    unsafe {
+        asm!(
+            "2:",
+            "imul {x}, {x}", "imul {x}, {x}", "imul {x}, {x}", "imul {x}, {x}",
+            "dec {n}",
+            "jnz 2b",
+            x = inout(reg) 3u64 => _, n = inout(reg) 200u64 => _,
+        );
+    }
+    ports as f64 / (stop() - t) as f64
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_else(|| "time".into());
@@ -438,7 +470,7 @@ fn time(
     let names: Vec<&str> = variants.iter().map(|v| v.name).collect();
     writeln!(
         out,
-        "#variants={} tsc_ghz={tsc_ghz:.4} core_ghz={:.3}",
+        "#variants={},canary tsc_ghz={tsc_ghz:.4} core_ghz={:.3}",
         names.join(","),
         core_ghz(tsc_ghz)
     )
@@ -495,7 +527,9 @@ fn time(
                 break;
             }
             rng.shuffle(&mut order);
-            let mut row = vec![0.0; variants.len()];
+            // The last column is the canary: the slower one of before and after the round
+            let mut row = vec![0.0; variants.len() + 1];
+            let before = canary();
             for &i in &order {
                 s.f = func(variants[i], b, w);
                 let ticks = if cold > 0 {
@@ -529,6 +563,7 @@ fn time(
                 };
                 row[i] = ticks as f64 / tsc_ghz / s.reps as f64;
             }
+            row[variants.len()] = before.max(canary());
             rows.push(row);
         }
         write!(
@@ -537,7 +572,7 @@ fn time(
             BACKENDS[b], s.reps
         )
         .unwrap();
-        for i in 0..variants.len() {
+        for i in 0..=variants.len() {
             let xs: Vec<String> = rows.iter().map(|r| format!("{:.5}", r[i])).collect();
             write!(out, ";{}", xs.join(" ")).unwrap();
         }

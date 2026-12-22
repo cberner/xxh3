@@ -34,7 +34,27 @@ def load(paths, by_stack=False):
                 b, w, seed, ln, align, shift, _ = head.split(",")
                 key = (b, int(w), int(seed), int(ln), int(align), int(shift) if by_stack else 0)
                 cells[key].append((path, np.array([c.split() for c in cols], dtype=float)))
+    if names[-1] == "canary":
+        names = names[:-1]
+        cells = drop_busy_rounds(cells)
     return cells, names, info
+
+
+def drop_busy_rounds(cells, limit=1.15, least=6):
+    """Drops the rounds in which the canary, the last row, was well above its usual best value, and launches
+    of a cell with few rounds left. This doesn't look at the measured times"""
+    best = np.percentile(np.concatenate([x[-1] for runs in cells.values() for _, x in runs]), 5)
+    total = kept = 0
+    result = {}
+    for key, runs in cells.items():
+        good = [(path, x[:-1, x[-1] <= limit * best]) for path, x in runs]
+        total += sum(x.shape[1] for _, x in runs)
+        kept += sum(x.shape[1] for _, x in good)
+        good = [(path, x) for path, x in good if x.shape[1] >= least]
+        if good:
+            result[key] = good
+    print(f"# the canary dropped {1 - kept / total:.1%} of the rounds", file=sys.stderr)
+    return result
 
 
 def boot(args):

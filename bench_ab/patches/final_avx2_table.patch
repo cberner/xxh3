@@ -1,0 +1,136 @@
+Applies to src/xxh3.rs at the final stack
+
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 5e2e5c6..98b55bf 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -21,8 +21,8 @@
+ // SOFTWARE.
+ 
+ // Unsafe code in this module is limited to:
+-// * the load, store & prefetch helpers of each SIMD backend, which take references to arrays of
+-//   exactly the size the intrinsic reads or writes
++// * the load, store & prefetch helpers of each SIMD backend, which take references to arrays of exactly
++//   the size the intrinsic reads or writes
+ // * calls to the target_feature functions of each SIMD backend, which happen only after
+ //   detecting that the CPU supports those features
+ //
+@@ -71,10 +71,8 @@ macro_rules! aarch64_feature_detected {
+ 
+ const STRIPE_LENGTH: usize = 64;
+ const SECRET_CONSUME_RATE: usize = 8;
+-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ const STRIPES_PER_BLOCK: usize = (DEFAULT_SECRET.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
+ // The offset in the secret of the window for the last stripe of the input
+-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ const LAST_WINDOW: usize = DEFAULT_SECRET.len() - STRIPE_LENGTH - 7;
+ 
+ // How many blocks ahead of the one being hashed the SIMD backends prefetch. The hardware prefetchers
+@@ -102,6 +100,25 @@ const DEFAULT_SECRET: [u8; 192] = [
+ #[repr(align(64))]
+ struct AlignedSecret([u8; DEFAULT_SECRET.len()]);
+ 
++// Every window of the secret that a block uses, each in its own cache lines
++#[repr(align(64))]
++struct SecretWindows([[u8; STRIPE_LENGTH]; 16]);
++
++impl SecretWindows {
++    const fn new(secret: &[u8; DEFAULT_SECRET.len()]) -> Self {
++        let mut windows = [[0; STRIPE_LENGTH]; 16];
++        let mut i = 0;
++        while i < windows.len() {
++            let (_, window) = secret.split_at(i * SECRET_CONSUME_RATE);
++            windows[i] = *window.first_chunk().unwrap();
++            i += 1;
++        }
++        SecretWindows(windows)
++    }
++}
++
++static DEFAULT_SECRET_WINDOWS: SecretWindows = SecretWindows::new(&DEFAULT_SECRET);
++
+ const PRIME32: [u64; 3] = [0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D];
+ const PRIME64: [u64; 5] = [
+     0x9E3779B185EBCA87,
+@@ -163,8 +180,8 @@ macro_rules! accumulate_by_stripe {
+     }};
+ }
+ 
+-// The windows of the secret for the consecutive stripes of a block. The loops over the stripes need
+-// no bounds checks with this iterator
++// The windows of the secret for the consecutive stripes of a block. The loops over the stripes need no
++// bounds checks with this iterator
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ fn secret_windows(
+     secret: &[u8; DEFAULT_SECRET.len()],
+@@ -175,8 +192,8 @@ fn secret_windows(
+         .map(|window| window.as_flattened().first_chunk().unwrap())
+ }
+ 
+-// Accumulates an input longer than 240 bytes, with one function for all the full blocks, and one
+-// for the rest
++// Accumulates an input longer than 240 bytes, with one function for all the full blocks, and one for
++// the rest
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ macro_rules! accumulate_by_block {
+     ($data:expr, $secret:expr, $accumulate_blocks:expr, $accumulate_tail:expr) => {{
+@@ -332,9 +349,9 @@ fn merge_accumulators(
+     xxh3_avalanche(result)
+ }
+ 
+-// Load, store & prefetch helpers for the SIMD backends. They're the only code in those backends that
+-// needs an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic
+-// reads or writes, and the array type is aligned at least as much as the intrinsic requires
++// Load, store & prefetch helpers for the SIMD backends. They're the only code in those backends that needs
++// an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic reads
++// or writes, and the array type is aligned at least as much as the intrinsic requires
+ 
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ #[target_feature(enable = "avx2")]
+@@ -585,10 +602,10 @@ fn accumulate_stripe_neon(
+     }
+ }
+ 
+-// For every stripe, each lane of the accumulators adds the product of the two halves of its lane of
+-// the input, after xoring that with the secret, and also the lane of the input next to its own. The
+-// AVX2 & AVX-512 backends sum the products and the inputs separately. That way, they need to swap
+-// neighboring lanes only once for the sum of the inputs of a block, instead of for every stripe
++// For every stripe, each lane of the accumulators adds the product of the two halves of its lane of the
++// input, after xoring that with the secret, and also the lane of the input next to its own. The AVX2 &
++// AVX-512 backends sum the products and the inputs separately. That way, they need to swap neighboring
++// lanes only once for the sum of the inputs of a block, instead of for every stripe
+ 
+ // Adds the lanes of one register to the sums
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+@@ -646,6 +663,11 @@ fn accumulate_blocks_avx2(
+         load_u64s_avx2(&accumulators[1]),
+     ];
+ 
++    let expanded;
++    let windows = {
++        expanded = SecretWindows::new(secret);
++        &expanded
++    };
+     for (i, block) in blocks.iter().enumerate() {
+         // When there's no block that far ahead, prefetching this one instead does no harm
+         let ahead = blocks.get(i + PREFETCH_BLOCKS).unwrap_or(block);
+@@ -657,7 +679,7 @@ fn accumulate_blocks_avx2(
+                 ($($i:literal)*) => {$(
+                     prefetch(&ahead[8 * group + $i]);
+                     let (stripe, _) = stripes[$i].as_chunks::<32>();
+-                    let window = secret_window(secret, (8 * group + $i) * SECRET_CONSUME_RATE);
++                    let window = &windows.0[8 * group + $i];
+                     let (window, _) = window.as_chunks::<32>();
+                     (products[0], inputs[0]) =
+                         accumulate_avx2(products[0], inputs[0], &stripe[0], &window[0]);
+@@ -1224,8 +1246,8 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
+     )
+ }
+ 
+-// The private backends, so that a benchmark can compare all of them on one CPU. This isn't part of
+-// the public API. The length check matches the public functions: the compiler uses it to remove bounds
++// The private backends, so that a benchmark can compare all of them on one CPU. This isn't part of the
++// public API. The length check matches the public functions: the compiler uses it to remove bounds
+ // checks from the backends, so that without it they'd compile to different code than users get
+ #[cfg(feature = "__bench")]
+ macro_rules! bench_entry_points {
