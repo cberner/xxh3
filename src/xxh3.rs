@@ -154,8 +154,8 @@ macro_rules! hash64_large_impl {
         let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
-            &accumulators,
-            secret_window(&secret, 11),
+            accumulators,
+            &secret[11..],
             PRIME64[0].wrapping_mul($data.len() as u64),
         )
     }};
@@ -167,13 +167,13 @@ macro_rules! hash128_large_impl {
         let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
-            &accumulators,
-            secret_window(&secret, 11),
+            accumulators,
+            &secret[11..],
             PRIME64[0].wrapping_mul($data.len() as u64),
         );
         let high = merge_accumulators(
-            &accumulators,
-            secret_window(&secret, secret.len() - STRIPE_LENGTH - 11),
+            accumulators,
+            &secret[secret.len() - 64 - 11..],
             !(PRIME64[1].wrapping_mul($data.len() as u64)),
         );
 
@@ -268,16 +268,16 @@ fn xxh3_avalanche(mut x: u64) -> u64 {
 }
 
 fn merge_accumulators(
-    accumulators: &[u64; INIT_ACCUMULATORS.len()],
-    secret: &[u8; STRIPE_LENGTH],
+    accumulators: [u64; INIT_ACCUMULATORS.len()],
+    secret: &[u8],
     init: u64,
 ) -> u64 {
     let mut result = init;
-    let (accumulators, _) = accumulators.as_chunks::<2>();
-    let (secret, _) = secret.as_chunks::<8>();
-    let (secret, _) = secret.as_chunks::<2>();
-    for ([a1, a2], [s1, s2]) in accumulators.iter().zip(secret) {
-        let (s1, s2) = (u64::from_le_bytes(*s1), u64::from_le_bytes(*s2));
+    for i in 0..4 {
+        let a1 = accumulators[2 * i];
+        let a2 = accumulators[2 * i + 1];
+        let s1 = get_u64(&secret[16 * i..], 0);
+        let s2 = get_u64(&secret[16 * i..], 1);
         result = result.wrapping_add(mul128_and_xor(a1 ^ s1, a2 ^ s2));
     }
     xxh3_avalanche(result)
