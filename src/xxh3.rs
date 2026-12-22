@@ -382,7 +382,7 @@ fn scramble_accumulators_avx2(
 
         let s = load_bytes_avx2(secret);
         let c = _mm256_xor_si256(b, s);
-        let c_high = _mm256_shuffle_epi32::<49>(c);
+        let c_high = _mm256_srli_epi64::<32>(c);
 
         let low = _mm256_mul_epu32(c, simd_prime);
         let high = _mm256_mul_epu32(c_high, simd_prime);
@@ -407,7 +407,7 @@ fn scramble_accumulators_avx512(
 
     let s = load_bytes_avx512(secret);
     let c = _mm512_xor_si512(b, s);
-    let c_high = _mm512_shuffle_epi32::<49>(c);
+    let c_high = _mm512_srli_epi64::<32>(c);
 
     let low = _mm512_mul_epu32(c, simd_prime);
     let high = _mm512_mul_epu32(c_high, simd_prime);
@@ -596,7 +596,7 @@ fn accumulate_stripe_avx2(
         let s = load_bytes_avx2(secret);
 
         let z = _mm256_xor_si256(x, s);
-        let z_low = _mm256_shuffle_epi32::<49>(z);
+        let z_low = _mm256_srli_epi64::<32>(z);
 
         let product = _mm256_mul_epu32(z, z_low);
         let shuffled = _mm256_shuffle_epi32::<78>(x);
@@ -619,7 +619,7 @@ fn accumulate_stripe_avx512(
     let s = load_bytes_avx512(secret);
 
     let z = _mm512_xor_si512(x, s);
-    let z_low = _mm512_shuffle_epi32::<49>(z);
+    let z_low = _mm512_srli_epi64::<32>(z);
 
     let product = _mm512_mul_epu32(z, z_low);
     let shuffled = _mm512_shuffle_epi32::<78>(x);
