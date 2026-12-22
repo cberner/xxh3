@@ -1004,5 +1004,65 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     )
 }
 
+// Entry points for the harness in bench_overhead/, which times each backend by itself. They're
+// here rather than in a module of their own so that they're in the same codegen unit as the
+// functions they call, and they check the length like the public functions do: LLVM uses the fact
+// that every caller passes more than 240 bytes to optimize the large functions
+
+/// A function for the harness to time. Everything takes a seed, so that the harness can use one
+/// timing loop for all of them
+#[cfg(feature = "__bench")]
+#[derive(Clone, Copy)]
+pub enum BenchFn {
+    Hash64(unsafe fn(&[u8], u64) -> u64),
+    Hash128(unsafe fn(&[u8], u64) -> u128),
+}
+
+#[cfg(feature = "__bench")]
+macro_rules! bench_entry {
+    ($name:ident, $target:ident, $output:ty) => {
+        /// # Safety
+        /// The CPU must support the features of the backend
+        unsafe fn $name(data: &[u8], seed: u64) -> $output {
+            if data.len() <= 240 {
+                return 0;
+            }
+            #[allow(unused_unsafe)]
+            // SAFETY: the caller checked that the CPU supports the backend
+            unsafe {
+                $target(data, seed)
+            }
+        }
+    };
+}
+
+#[cfg(feature = "__bench")]
+bench_entry!(bench_hash64_generic, hash64_large_generic, u64);
+#[cfg(feature = "__bench")]
+bench_entry!(bench_hash128_generic, hash128_large_generic, u128);
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+bench_entry!(bench_hash64_avx2, hash64_large_avx2, u64);
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+bench_entry!(bench_hash128_avx2, hash128_large_avx2, u128);
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+bench_entry!(bench_hash64_avx512, hash64_large_avx512, u64);
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+bench_entry!(bench_hash128_avx512, hash128_large_avx512, u128);
+
+/// (backend, function) pairs
+#[cfg(feature = "__bench")]
+pub const BENCH_ENTRIES: &[(&str, BenchFn)] = &[
+    ("generic", BenchFn::Hash64(bench_hash64_generic)),
+    ("generic", BenchFn::Hash128(bench_hash128_generic)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx2", BenchFn::Hash64(bench_hash64_avx2)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx2", BenchFn::Hash128(bench_hash128_avx2)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx512", BenchFn::Hash64(bench_hash64_avx512)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx512", BenchFn::Hash128(bench_hash128_avx512)),
+];
+
 #[cfg(test)]
 mod test;

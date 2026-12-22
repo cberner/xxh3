@@ -1,0 +1,16 @@
+# run.py fills in the variants, and writes the result to target/
+[package]
+name = "overhead"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[workspace]
+
+[profile.release]
+@CGU@
+lto = @LTO@
+
+[dependencies]
+libc = "0.2"
+@DEPENDENCIES@
