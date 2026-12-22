@@ -71,6 +71,7 @@ macro_rules! aarch64_feature_detected {
 
 const STRIPE_LENGTH: usize = 64;
 const SECRET_CONSUME_RATE: usize = 8;
+const STRIPES_PER_BLOCK: usize = (DEFAULT_SECRET.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
 
 const MIN_SECRET_SIZE: usize = 136;
 const DEFAULT_SECRET: [u8; 192] = [
@@ -102,7 +103,7 @@ const INIT_ACCUMULATORS: [u64; 8] = [
 ];
 
 // The STRIPE_LENGTH bytes of the secret starting at offset
-fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
+fn secret_window(secret: &[u8; DEFAULT_SECRET.len()], offset: usize) -> &[u8; STRIPE_LENGTH] {
     secret[offset..].first_chunk().unwrap()
 }
 
@@ -121,18 +122,14 @@ macro_rules! accumulate_block {
 macro_rules! hash_large_helper {
     ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
         let data: &[u8] = $data;
-        let secret: &[u8] = $secret;
+        let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
         let mut accumulators = INIT_ACCUMULATORS;
-
-        let stripes_per_block = (secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
-        let block_len = STRIPE_LENGTH * stripes_per_block;
-        let blocks = (data.len() - 1) / block_len;
 
         // The last stripe is always the final STRIPE_LENGTH bytes of the input, handled below, so
         // the stripes accumulated before it never include the input's last byte
         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
-        let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
-        for block in full_blocks.chunks_exact(stripes_per_block) {
+        let (full_blocks, last_block) = stripes.as_chunks::<STRIPES_PER_BLOCK>();
+        for block in full_blocks {
             accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
             $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
