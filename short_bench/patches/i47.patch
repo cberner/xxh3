@@ -1,0 +1,20 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -644,6 +644,8 @@
+     }
+ }
+ 
++#[cold]
++#[inline(never)]
+ fn hash64_0(secret: &[u8], seed: u64) -> u64 {
+     let mut result = seed;
+     result ^= get_u64(secret, 7);
+@@ -789,6 +791,8 @@
+     )
+ }
+ 
++#[cold]
++#[inline(never)]
+ fn hash128_0(secret: &[u8], seed: u64) -> u128 {
+     let high = u128::from(hash64_0(&secret[3 * 8..], seed)) << 64;
+     let low = u128::from(hash64_0(&secret[8..], seed));
