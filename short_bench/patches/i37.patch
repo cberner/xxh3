@@ -1,0 +1,257 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -18,4 +18,4 @@
+ #![allow(clippy::similar_names)]
+ 
+ mod xxh3;
+-pub use crate::xxh3::{hash64_with_seed, hash128_with_seed};
++pub use crate::xxh3::{hash64_fixed, hash64_with_seed, hash128_fixed, hash128_with_seed};
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -235,6 +235,29 @@
+     }
+ }
+ 
++/// The same as [`hash64_with_seed`], for an input whose length is known at compile time
++#[must_use]
++#[inline]
++pub fn hash64_fixed<const N: usize>(data: &[u8; N], seed: u64) -> u64 {
++    if N <= 240 {
++        hash64_0to240(data, &DEFAULT_SECRET, seed)
++    } else {
++        hash64_with_seed(data, seed)
++    }
++}
++
++/// The same as [`hash128_with_seed`], for an input whose length is known at compile time
++#[must_use]
++#[inline]
++pub fn hash128_fixed<const N: usize>(data: &[u8; N], seed: u64) -> u128 {
++    if N <= 240 {
++        hash128_0to240(data, &DEFAULT_SECRET, seed)
++    } else {
++        hash128_with_seed(data, seed)
++    }
++}
++
++#[inline]
+ fn get_u32(data: &[u8], i: usize) -> u32 {
+     u32::from_le_bytes(
+         data[i * size_of::<u32>()..(i + 1) * size_of::<u32>()]
+@@ -243,6 +266,7 @@
+     )
+ }
+ 
++#[inline]
+ fn get_u64(data: &[u8], i: usize) -> u64 {
+     u64::from_le_bytes(
+         data[i * size_of::<u64>()..(i + 1) * size_of::<u64>()]
+@@ -251,6 +275,7 @@
+     )
+ }
+ 
++#[inline]
+ fn xxh64_avalanche(mut x: u64) -> u64 {
+     x ^= x >> 33;
+     x = x.wrapping_mul(PRIME64[1]);
+@@ -260,6 +285,7 @@
+     x
+ }
+ 
++#[inline]
+ fn xxh3_avalanche(mut x: u64) -> u64 {
+     x = xorshift(x, 37);
+     x = x.wrapping_mul(0x165667919E3779F9);
+@@ -457,10 +483,12 @@
+     }
+ }
+ 
++#[inline]
+ fn xorshift(x: u64, shift: u64) -> u64 {
+     x ^ (x >> shift)
+ }
+ 
++#[inline]
+ fn rrmxmx(mut x: u64, y: u64) -> u64 {
+     x ^= x.rotate_left(49) ^ x.rotate_left(24);
+     x = x.wrapping_mul(0x9FB21C651E98DF25);
+@@ -469,12 +497,14 @@
+     xorshift(x, 28)
+ }
+ 
++#[inline]
+ fn mul128_and_xor(x: u64, y: u64) -> u64 {
+     let z = u128::from(x) * u128::from(y);
+     #[allow(clippy::cast_possible_truncation)]
+     (z as u64 ^ (z >> 64) as u64)
+ }
+ 
++#[inline]
+ fn mix16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let x1 = get_u64(data, 0);
+     let x2 = get_u64(data, 1);
+@@ -484,6 +514,7 @@
+     mul128_and_xor(x1 ^ s1, x2 ^ s2)
+ }
+ 
++#[inline]
+ fn mix32(state: (u64, u64), data1: &[u8], data2: &[u8], secret: &[u8], seed: u64) -> (u64, u64) {
+     let (mut r_low, mut r_high) = state;
+ 
+@@ -644,6 +675,7 @@
+     }
+ }
+ 
++#[inline]
+ fn hash64_0(secret: &[u8], seed: u64) -> u64 {
+     let mut result = seed;
+     result ^= get_u64(secret, 7);
+@@ -651,6 +683,7 @@
+     xxh64_avalanche(result)
+ }
+ 
++#[inline]
+ fn hash64_1to3(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let x1 = u32::from(data[0]);
+     let x2 = u32::from(data[data.len() >> 1]);
+@@ -665,6 +698,7 @@
+     xxh64_avalanche(result)
+ }
+ 
++#[inline]
+ fn hash64_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u64 {
+     #[allow(clippy::cast_possible_truncation)]
+     let truncate_seed = seed as u32;
+@@ -676,6 +710,7 @@
+     rrmxmx(x ^ s, data.len() as u64)
+ }
+ 
++#[inline]
+ fn hash64_9to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let s1 = (get_u64(secret, 3) ^ get_u64(secret, 4)).wrapping_add(seed);
+     let s2 = (get_u64(secret, 5) ^ get_u64(secret, 6)).wrapping_sub(seed);
+@@ -688,6 +723,7 @@
+     xxh3_avalanche(result)
+ }
+ 
++#[inline]
+ fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     if data.is_empty() {
+         hash64_0(secret, seed)
+@@ -700,6 +736,7 @@
+     }
+ }
+ 
++#[inline]
+ fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+     let iterations = (data.len() - 1) / 32;
+@@ -714,6 +751,7 @@
+     xxh3_avalanche(result)
+ }
+ 
++#[inline]
+ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+     for i in 0..8 {
+@@ -733,6 +771,7 @@
+     xxh3_avalanche(result)
+ }
+ 
++#[inline]
+ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     if data.len() <= 16 {
+         hash64_0to16(data, secret, seed)
+@@ -789,12 +828,14 @@
+     )
+ }
+ 
++#[inline]
+ fn hash128_0(secret: &[u8], seed: u64) -> u128 {
+     let high = u128::from(hash64_0(&secret[3 * 8..], seed)) << 64;
+     let low = u128::from(hash64_0(&secret[8..], seed));
+     high | low
+ }
+ 
++#[inline]
+ fn hash128_1to3(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     let x1 = u32::from(data[0]);
+     let x2 = u32::from(data[data.len() >> 1]);
+@@ -811,6 +852,7 @@
+     high | low
+ }
+ 
++#[inline]
+ fn hash128_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u128 {
+     #[allow(clippy::cast_possible_truncation)]
+     let truncate_seed = seed as u32;
+@@ -840,6 +882,7 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
++#[inline]
+ fn hash128_9to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     let s_low = (get_u64(secret, 4) ^ get_u64(secret, 5)).wrapping_sub(seed);
+     let s_high = (get_u64(secret, 6) ^ get_u64(secret, 7)).wrapping_add(seed);
+@@ -868,6 +911,7 @@
+     (u128::from(r2_high) << 64) | u128::from(r2_low)
+ }
+ 
++#[inline]
+ fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     if data.is_empty() {
+         hash128_0(secret, seed)
+@@ -880,6 +924,7 @@
+     }
+ }
+ 
++#[inline]
+ fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     let len = data.len();
+     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
+@@ -904,6 +949,7 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
++#[inline]
+ fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     let len = data.len();
+     let iterations = len / 32;
+@@ -948,6 +994,7 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
++#[inline]
+ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     if data.len() <= 16 {
+         hash128_0to16(data, secret, seed)
+--- a/src/xxh3/test.rs
++++ b/src/xxh3/test.rs
+@@ -366,3 +366,27 @@
+         }
+     }
+ }
++
++#[test]
++fn fixed_length_inputs() {
++    fn check<const N: usize>() {
++        let data: [u8; N] = core::array::from_fn(|i| (i * 7 + 3) as u8);
++        for seed in [0, 1, u64::MAX, 0x1234_5678_9ABC_DEF0] {
++            assert_eq!(hash64_fixed(&data, seed), hash64_with_seed(&data, seed));
++            assert_eq!(hash128_fixed(&data, seed), hash128_with_seed(&data, seed));
++        }
++    }
++    check::<0>();
++    check::<3>();
++    check::<4>();
++    check::<8>();
++    check::<12>();
++    check::<16>();
++    check::<32>();
++    check::<64>();
++    check::<128>();
++    check::<200>();
++    check::<240>();
++    check::<241>();
++    check::<1000>();
++}
