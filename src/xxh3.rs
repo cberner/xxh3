@@ -366,7 +366,6 @@ fn store_u64s_neon(values: &mut [u64; 2], value: uint64x2_t) {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-#[inline]
 fn scramble_accumulators_avx2(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
@@ -395,7 +394,6 @@ fn scramble_accumulators_avx2(
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
-#[inline]
 fn scramble_accumulators_avx512(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
@@ -447,7 +445,6 @@ fn scramble_accumulators_neon(
     }
 }
 
-#[inline]
 fn scramble_accumulators_generic(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
@@ -586,7 +583,6 @@ fn accumulate_stripe_neon(
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-#[inline]
 fn accumulate_stripe_avx2(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
@@ -614,7 +610,6 @@ fn accumulate_stripe_avx2(
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
-#[inline]
 fn accumulate_stripe_avx512(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
@@ -635,7 +630,6 @@ fn accumulate_stripe_avx512(
     store_u64s_avx512(accumulators, result);
 }
 
-#[inline]
 fn accumulate_stripe_generic(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
