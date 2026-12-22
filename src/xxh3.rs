@@ -848,6 +848,35 @@ fn accumulate_stripe_neon(
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+fn accumulate_block_neon(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    stripes: &[[u8; STRIPE_LENGTH]],
+    secret: &[u8],
+) {
+    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
+    let mut inputs = [vdupq_n_u64(0); 4];
+    let mut sums = inputs;
+    for (sum, accumulator) in sums.iter_mut().zip(accumulators.iter()) {
+        *sum = load_u64s_neon(accumulator);
+    }
+    for (i, stripe) in stripes.iter().enumerate() {
+        let (data, _) = stripe.as_chunks::<16>();
+        let (secret, _) = secret_window(secret, i * SECRET_CONSUME_RATE).as_chunks::<16>();
+        for j in 0..4 {
+            let x = load_bytes_neon(&data[j]);
+            let z = veorq_u64(x, load_bytes_neon(&secret[j]));
+            sums[j] = vmlal_u32(sums[j], vmovn_u64(z), vshrn_n_u64(z, 32));
+            inputs[j] = vaddq_u64(inputs[j], x);
+        }
+    }
+    for j in 0..4 {
+        let swapped = vextq_u64(inputs[j], inputs[j], 1);
+        store_u64s_neon(&mut accumulators[j], vaddq_u64(sums[j], swapped));
+    }
+}
+
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "sse2")]
 fn accumulate_stripe_sse2(
@@ -1108,7 +1137,8 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
         seed,
         gen_secret_neon,
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon
     )
 }
 
@@ -1343,7 +1373,8 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
         seed,
         gen_secret_neon,
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon
     )
 }
 
