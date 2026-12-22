@@ -9,6 +9,8 @@
   ab.py canary NAME                         calibrates the detection of a busy core; run it first
   ab.py size NAME [--grep REGEX]            code size of each function
 
+Rounds during which something else used the core are dropped. Set AB_ALL=1 to keep them.
+
 REF is a git revision, a directory holding a checkout, or a file in ab/experiments: a patch of the
 baseline. For example, to repeat an experiment on another machine:
 
@@ -178,6 +180,9 @@ def load(results, dropped=None):
             if keep.sum() >= 30 or ALL:
                 cases.setdefault(key, {}).setdefault(path.name.split(".")[0], []).append(
                     samples[:, :-1] if ALL else samples[keep, :-1])
+    if not cases:
+        sys.exit("Every round was dropped because the core was busy. Run it again on an idle machine, or set"
+                 " AB_ALL=1 to keep all the rounds")
     return cases
 
 
