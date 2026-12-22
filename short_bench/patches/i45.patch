@@ -1,0 +1,53 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -703,27 +703,42 @@
+ fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+     let iterations = (data.len() - 1) / 32;
++    let mut result2 = 0u64;
+     for i in (0..=iterations).rev() {
+         result = result.wrapping_add(mix16(&data[16 * i..], &secret[32 * i..], seed));
+-        result = result.wrapping_add(mix16(
++        result2 = result2.wrapping_add(mix16(
+             &data[data.len() - 16 * (i + 1)..],
+             &secret[32 * i + 16..],
+             seed,
+         ));
+     }
+-    xxh3_avalanche(result)
++    xxh3_avalanche(result.wrapping_add(result2))
+ }
+ 
+ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+-    for i in 0..8 {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
+-    }
+-    result = xxh3_avalanche(result);
++    let mut result2 = 0u64;
++    for i in 0..4 {
++        result = result.wrapping_add(mix16(&data[32 * i..], &secret[32 * i..], seed));
++        result2 = result2.wrapping_add(mix16(&data[32 * i + 16..], &secret[32 * i + 16..], seed));
++    }
++    result = xxh3_avalanche(result.wrapping_add(result2));
+     let iterations = data.len() / 16;
+-    for i in 8..iterations {
++    let mut result2 = 0u64;
++    let mut i = 8;
++    while i + 1 < iterations {
+         result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
+-    }
++        result2 = result2.wrapping_add(mix16(
++            &data[16 * (i + 1)..],
++            &secret[16 * (i - 7) + 3..],
++            seed,
++        ));
++        i += 2;
++    }
++    if i < iterations {
++        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
++    }
++    result = result.wrapping_add(result2);
+     result = result.wrapping_add(mix16(
+         &data[data.len() - 16..],
+         &secret[MIN_SECRET_SIZE - 17..],

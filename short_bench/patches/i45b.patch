@@ -1,0 +1,39 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -715,17 +715,27 @@
+ }
+ 
+ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++    let (first, rest) = data.split_first_chunk::<128>().unwrap();
++    let (first, _) = first.as_chunks::<16>();
++    let (first_secrets, _) = secret.as_chunks::<16>();
++    let (rest, _) = rest.as_chunks::<16>();
++    let (rest_secrets, _) = secret[3..].as_chunks::<16>();
++
++    // The rounds after the first 128 bytes don't depend on the avalanche before them, so do both at
++    // once. If the first 8 rounds had a loop of their own, LLVM would unroll and vectorize it, only
++    // to move everything back into general purpose registers for the multiplications, which made
++    // this function slower by a third on x86_64
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+-    for i in 0..8 {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
+-    }
+-    result = xxh3_avalanche(result);
+-    let iterations = data.len() / 16;
+-    for i in 8..iterations {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
+-    }
++    let mut rest_result = 0u64;
++    for (i, (data, secret)) in first.iter().zip(first_secrets).enumerate() {
++        result = result.wrapping_add(mix16(data, secret, seed));
++        if let Some(data) = rest.get(i) {
++            rest_result = rest_result.wrapping_add(mix16(data, &rest_secrets[i], seed));
++        }
++    }
++    result = xxh3_avalanche(result).wrapping_add(rest_result);
+     result = result.wrapping_add(mix16(
+-        &data[data.len() - 16..],
++        data.last_chunk::<16>().unwrap(),
+         &secret[MIN_SECRET_SIZE - 17..],
+         seed,
+     ));
