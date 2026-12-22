@@ -18,7 +18,7 @@
 #![allow(clippy::similar_names)]
 
 mod xxh3;
-pub use crate::xxh3::{hash64, hash64_with_seed, hash128, hash128_with_seed};
+pub use crate::xxh3::{hash64_with_seed, hash128_with_seed};
 
 #[cfg(feature = "__bench")]
 #[doc(hidden)]

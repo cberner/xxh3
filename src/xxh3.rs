@@ -149,9 +149,9 @@ macro_rules! hash_large_helper {
 }
 
 macro_rules! hash64_large_impl {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -162,9 +162,9 @@ macro_rules! hash64_large_impl {
 }
 
 macro_rules! hash128_large_impl {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
@@ -233,110 +233,6 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
         }
         hash128_large_generic(data, seed)
     }
-}
-
-/// The same as `hash64_with_seed` with a seed of 0, but faster
-#[must_use]
-pub fn hash64(data: &[u8]) -> u64 {
-    if data.len() <= 240 {
-        hash64_0to240(data, &DEFAULT_SECRET, 0)
-    } else {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature the function enables
-                return unsafe { hash64_large_avx512_unseeded(data) };
-            }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature the function enables
-                return unsafe { hash64_large_avx2_unseeded(data) };
-            }
-        }
-        hash64_large_generic_unseeded(data)
-    }
-}
-
-fn hash64_large_generic_unseeded(data: &[u8]) -> u64 {
-    hash64_large_impl!(
-        data,
-        &DEFAULT_SECRET,
-        scramble_accumulators_generic,
-        accumulate_stripe_generic
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-fn hash64_large_avx2_unseeded(data: &[u8]) -> u64 {
-    hash64_large_impl!(
-        data,
-        &DEFAULT_SECRET,
-        scramble_accumulators_avx2,
-        accumulate_stripe_avx2
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-fn hash64_large_avx512_unseeded(data: &[u8]) -> u64 {
-    hash64_large_impl!(
-        data,
-        &DEFAULT_SECRET,
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512
-    )
-}
-
-/// The same as `hash128_with_seed` with a seed of 0, but faster
-#[must_use]
-pub fn hash128(data: &[u8]) -> u128 {
-    if data.len() <= 240 {
-        hash128_0to240(data, &DEFAULT_SECRET, 0)
-    } else {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature the function enables
-                return unsafe { hash128_large_avx512_unseeded(data) };
-            }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature the function enables
-                return unsafe { hash128_large_avx2_unseeded(data) };
-            }
-        }
-        hash128_large_generic_unseeded(data)
-    }
-}
-
-fn hash128_large_generic_unseeded(data: &[u8]) -> u128 {
-    hash128_large_impl!(
-        data,
-        &DEFAULT_SECRET,
-        scramble_accumulators_generic,
-        accumulate_stripe_generic
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-fn hash128_large_avx2_unseeded(data: &[u8]) -> u128 {
-    hash128_large_impl!(
-        data,
-        &DEFAULT_SECRET,
-        scramble_accumulators_avx2,
-        accumulate_stripe_avx2
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-fn hash128_large_avx512_unseeded(data: &[u8]) -> u128 {
-    hash128_large_impl!(
-        data,
-        &DEFAULT_SECRET,
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512
-    )
 }
 
 fn get_u32(data: &[u8], i: usize) -> u32 {
@@ -850,7 +746,8 @@ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
 fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
-        &gen_secret_generic(seed),
+        seed,
+        gen_secret_generic,
         scramble_accumulators_generic,
         accumulate_stripe_generic
     )
@@ -861,7 +758,8 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
 fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
-        &gen_secret_generic(seed),
+        seed,
+        gen_secret_generic,
         scramble_accumulators_neon,
         accumulate_stripe_neon
     )
@@ -872,7 +770,8 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
 fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
-        &gen_secret_avx2(seed),
+        seed,
+        gen_secret_avx2,
         scramble_accumulators_avx2,
         accumulate_stripe_avx2
     )
@@ -883,7 +782,8 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
-        &gen_secret_avx512(seed),
+        seed,
+        gen_secret_avx512,
         scramble_accumulators_avx512,
         accumulate_stripe_avx512
     )
@@ -1061,7 +961,8 @@ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
 fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
-        &gen_secret_generic(seed),
+        seed,
+        gen_secret_generic,
         scramble_accumulators_generic,
         accumulate_stripe_generic
     )
@@ -1072,7 +973,8 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
 fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
-        &gen_secret_generic(seed),
+        seed,
+        gen_secret_generic,
         scramble_accumulators_neon,
         accumulate_stripe_neon
     )
@@ -1083,7 +985,8 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
 fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
-        &gen_secret_avx2(seed),
+        seed,
+        gen_secret_avx2,
         scramble_accumulators_avx2,
         accumulate_stripe_avx2
     )
@@ -1094,7 +997,8 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
-        &gen_secret_avx512(seed),
+        seed,
+        gen_secret_avx512,
         scramble_accumulators_avx512,
         accumulate_stripe_avx512
     )
@@ -1145,85 +1049,6 @@ bench_entry!(bench_hash64_avx512, hash64_large_avx512, u64);
 #[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
 bench_entry!(bench_hash128_avx512, hash128_large_avx512, u128);
 
-#[cfg(feature = "__bench")]
-unsafe fn bench_hash64_generic_unseeded(data: &[u8], seed: u64) -> u64 {
-    if data.len() <= 240 {
-        return 0;
-    }
-    let _ = seed;
-    #[allow(unused_unsafe)]
-    #[allow(clippy::multiple_unsafe_ops_per_block)]
-    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
-    unsafe {
-        hash64_large_generic_unseeded(data)
-    }
-}
-#[cfg(feature = "__bench")]
-unsafe fn bench_hash128_generic_unseeded(data: &[u8], seed: u64) -> u128 {
-    if data.len() <= 240 {
-        return 0;
-    }
-    let _ = seed;
-    #[allow(unused_unsafe)]
-    #[allow(clippy::multiple_unsafe_ops_per_block)]
-    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
-    unsafe {
-        hash128_large_generic_unseeded(data)
-    }
-}
-#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
-unsafe fn bench_hash64_avx2_unseeded(data: &[u8], seed: u64) -> u64 {
-    if data.len() <= 240 {
-        return 0;
-    }
-    let _ = seed;
-    #[allow(unused_unsafe)]
-    #[allow(clippy::multiple_unsafe_ops_per_block)]
-    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
-    unsafe {
-        hash64_large_avx2_unseeded(data)
-    }
-}
-#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
-unsafe fn bench_hash128_avx2_unseeded(data: &[u8], seed: u64) -> u128 {
-    if data.len() <= 240 {
-        return 0;
-    }
-    let _ = seed;
-    #[allow(unused_unsafe)]
-    #[allow(clippy::multiple_unsafe_ops_per_block)]
-    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
-    unsafe {
-        hash128_large_avx2_unseeded(data)
-    }
-}
-#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
-unsafe fn bench_hash64_avx512_unseeded(data: &[u8], seed: u64) -> u64 {
-    if data.len() <= 240 {
-        return 0;
-    }
-    let _ = seed;
-    #[allow(unused_unsafe)]
-    #[allow(clippy::multiple_unsafe_ops_per_block)]
-    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
-    unsafe {
-        hash64_large_avx512_unseeded(data)
-    }
-}
-#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
-unsafe fn bench_hash128_avx512_unseeded(data: &[u8], seed: u64) -> u128 {
-    if data.len() <= 240 {
-        return 0;
-    }
-    let _ = seed;
-    #[allow(unused_unsafe)]
-    #[allow(clippy::multiple_unsafe_ops_per_block)]
-    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
-    unsafe {
-        hash128_large_avx512_unseeded(data)
-    }
-}
-
 /// (backend, function) pairs
 #[cfg(feature = "__bench")]
 pub const BENCH_ENTRIES: &[(&str, BenchFn)] = &[
@@ -1237,31 +1062,6 @@ pub const BENCH_ENTRIES: &[(&str, BenchFn)] = &[
     ("avx512", BenchFn::Hash64(bench_hash64_avx512)),
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     ("avx512", BenchFn::Hash128(bench_hash128_avx512)),
-    (
-        "generic:unseeded",
-        BenchFn::Hash64(bench_hash64_generic_unseeded),
-    ),
-    (
-        "generic:unseeded",
-        BenchFn::Hash128(bench_hash128_generic_unseeded),
-    ),
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    ("avx2:unseeded", BenchFn::Hash64(bench_hash64_avx2_unseeded)),
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    (
-        "avx2:unseeded",
-        BenchFn::Hash128(bench_hash128_avx2_unseeded),
-    ),
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    (
-        "avx512:unseeded",
-        BenchFn::Hash64(bench_hash64_avx512_unseeded),
-    ),
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    (
-        "avx512:unseeded",
-        BenchFn::Hash128(bench_hash128_avx512_unseeded),
-    ),
 ];
 
 #[cfg(test)]
