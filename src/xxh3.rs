@@ -630,13 +630,21 @@ fn accumulate_blocks_avx2(
 
     for block in blocks {
         let mut inputs = [_mm256_setzero_si256(); 2];
-        for (stripe, window) in block.iter().zip(secret_windows(secret)) {
-            let (stripe, _) = stripe.as_chunks::<32>();
-            let (window, _) = window.as_chunks::<32>();
-            for i in 0..2 {
-                (products[i], inputs[i]) =
-                    accumulate_avx2(products[i], inputs[i], &stripe[i], &window[i]);
+        // Unrolled by hand, as the compiler doesn't do it. Unrolling all 16 stripes would need more
+        // registers than AVX2 has
+        for (group, stripes) in block.as_chunks::<8>().0.iter().enumerate() {
+            macro_rules! accumulate_stripes {
+                ($($i:literal)*) => {$(
+                    let (stripe, _) = stripes[$i].as_chunks::<32>();
+                    let window = secret_window(secret, (8 * group + $i) * SECRET_CONSUME_RATE);
+                    let (window, _) = window.as_chunks::<32>();
+                    (products[0], inputs[0]) =
+                        accumulate_avx2(products[0], inputs[0], &stripe[0], &window[0]);
+                    (products[1], inputs[1]) =
+                        accumulate_avx2(products[1], inputs[1], &stripe[1], &window[1]);
+                )*};
             }
+            accumulate_stripes!(0 1 2 3 4 5 6 7);
         }
         for i in 0..2 {
             let sum = finish_sums_avx2(products[i], inputs[i]);
@@ -731,10 +739,15 @@ fn accumulate_blocks_avx512(
 
     for block in blocks {
         let mut inputs = _mm512_setzero_si512();
-        for (stripe, window) in block.iter().zip(secret_windows(secret)) {
-            (products, inputs) =
-                accumulate_avx512(products, inputs, stripe, load_bytes_avx512(window));
+        // Unrolled by hand, so that it doesn't depend on the compiler's heuristics
+        macro_rules! accumulate_stripes {
+            ($($i:literal)*) => {$(
+                let window = load_bytes_avx512(secret_window(secret, $i * SECRET_CONSUME_RATE));
+                (products, inputs) =
+                    accumulate_avx512(products, inputs, &block[$i], window);
+            )*};
         }
+        accumulate_stripes!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
         products = scramble_avx512(finish_sums_avx512(products, inputs), scramble_secret);
     }
 
