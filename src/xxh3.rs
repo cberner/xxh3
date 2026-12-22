@@ -21,8 +21,8 @@
 // SOFTWARE.
 
 // Unsafe code in this module is limited to:
-// * the load, store & prefetch helpers of each SIMD backend, which take references to arrays of exactly
-//   the size the intrinsic reads or writes
+// * the load, store & prefetch helpers of each SIMD backend, which take references to arrays of
+//   exactly the size the intrinsic reads or writes
 // * calls to the target_feature functions of each SIMD backend, which happen only after
 //   detecting that the CPU supports those features
 //
@@ -163,8 +163,8 @@ macro_rules! accumulate_by_stripe {
     }};
 }
 
-// The windows of the secret for the consecutive stripes of a block. The loops over the stripes need no
-// bounds checks with this iterator
+// The windows of the secret for the consecutive stripes of a block. The loops over the stripes need
+// no bounds checks with this iterator
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn secret_windows(
     secret: &[u8; DEFAULT_SECRET.len()],
@@ -175,8 +175,8 @@ fn secret_windows(
         .map(|window| window.as_flattened().first_chunk().unwrap())
 }
 
-// Accumulates an input longer than 240 bytes, with one function for all the full blocks, and one for
-// the rest
+// Accumulates an input longer than 240 bytes, with one function for all the full blocks, and one
+// for the rest
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 macro_rules! accumulate_by_block {
     ($data:expr, $secret:expr, $accumulate_blocks:expr, $accumulate_tail:expr) => {{
@@ -332,9 +332,9 @@ fn merge_accumulators(
     xxh3_avalanche(result)
 }
 
-// Load, store & prefetch helpers for the SIMD backends. They're the only code in those backends that needs
-// an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic reads
-// or writes, and the array type is aligned at least as much as the intrinsic requires
+// Load, store & prefetch helpers for the SIMD backends. They're the only code in those backends that
+// needs an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic
+// reads or writes, and the array type is aligned at least as much as the intrinsic requires
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
@@ -585,10 +585,10 @@ fn accumulate_stripe_neon(
     }
 }
 
-// For every stripe, each lane of the accumulators adds the product of the two halves of its lane of the
-// input, after xoring that with the secret, and also the lane of the input next to its own. The AVX2 &
-// AVX-512 backends sum the products and the inputs separately. That way, they need to swap neighboring
-// lanes only once for the sum of the inputs of a block, instead of for every stripe
+// For every stripe, each lane of the accumulators adds the product of the two halves of its lane of
+// the input, after xoring that with the secret, and also the lane of the input next to its own. The
+// AVX2 & AVX-512 backends sum the products and the inputs separately. That way, they need to swap
+// neighboring lanes only once for the sum of the inputs of a block, instead of for every stripe
 
 // Adds the lanes of one register to the sums
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1224,8 +1224,8 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     )
 }
 
-// The private backends, so that a benchmark can compare all of them on one CPU. This isn't part of the
-// public API. The length check matches the public functions: the compiler uses it to remove bounds
+// The private backends, so that a benchmark can compare all of them on one CPU. This isn't part of
+// the public API. The length check matches the public functions: the compiler uses it to remove bounds
 // checks from the backends, so that without it they'd compile to different code than users get
 #[cfg(feature = "__bench")]
 macro_rules! bench_entry_points {
