@@ -11,6 +11,22 @@ The items were measured with Rust 1.89 & 1.97, each with 1 & 16 codegen units, 6
 launches of each. The final commit was measured with both versions of Rust, each with Cargo's default
 codegen units & with 1, 8 layouts, and 6 launches of each.
 
+The times of AVX2 are about 4-6% too high compared to AVX-512's, because both ran in the same
+processes, and AVX-512 lowers the clock speed for a while. That doesn't bias the ratios, since all of
+the variants in a cell run at the same time. To compare the backends, use this table instead.
+
+## AVX-512 compared to AVX2
+
+AVX-512 time / AVX2 time, from alternating processes that each run only one of them. 32 binaries, 4
+launches of each. Input at +1, seed 0
+
+| | 241 | 512 | 1024 | 2048 | 4096 | 16384 |
+|---|---|---|---|---|---|---|
+| hash64, baseline | **1.255** [1.251, 1.264] | **1.241** [1.211, 1.253] | **1.029** [1.017, 1.040] | **0.984** [0.947, 1.008] | **0.987** [0.953, 1.000] | **0.950** [0.939, 0.972] |
+| hash64, items 1 & 15 | **1.137** [1.109, 1.143] | **0.881** [0.865, 0.907] | **0.782** [0.751, 0.821] | **0.815** [0.800, 0.832] | **0.834** [0.826, 0.862] | **0.904** [0.891, 0.918] |
+| hash128, baseline | **1.087** [1.080, 1.093] | **1.039** [1.027, 1.053] | **0.932** [0.915, 0.942] | **0.924** [0.909, 0.944] | **0.938** [0.919, 0.953] | **0.938** [0.933, 0.946] |
+| hash128, items 1 & 15 | **1.003** [0.991, 1.020] | **0.924** [0.895, 0.943] | **0.840** [0.802, 0.889] | **0.881** [0.857, 0.902] | **0.914** [0.898, 0.924] | **0.922** [0.914, 0.943] |
+
 ## Baseline
 
 | | 241 +0 | 241 +1 | 241 +8 | 1024 +1 | 4096 +0 | 4096 +1 | 4096 +8 | 16384 +1 | 65536 +1 |
