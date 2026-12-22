@@ -108,7 +108,21 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
 
 macro_rules! accumulate_block {
     ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
-        for (i, stripe) in $stripes.iter().enumerate() {
+        let (groups, rest) = $stripes.as_chunks::<2>();
+        for (i, group) in groups.iter().enumerate() {
+            $accum_stripe(
+                $acc,
+                &group[0],
+                secret_window($secret, (2 * i + 0) * SECRET_CONSUME_RATE),
+            );
+            $accum_stripe(
+                $acc,
+                &group[1],
+                secret_window($secret, (2 * i + 1) * SECRET_CONSUME_RATE),
+            );
+        }
+        for (i, stripe) in rest.iter().enumerate() {
+            let i = 2 * groups.len() + i;
             $accum_stripe(
                 $acc,
                 stripe,
