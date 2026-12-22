@@ -1,0 +1,66 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -183,8 +183,12 @@
+ 
+ #[must_use]
+ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+-    if data.len() <= 240 {
+-        hash64_0to240(data, &DEFAULT_SECRET, seed)
++    if data.len() <= 16 {
++        hash64_0to16(data, &DEFAULT_SECRET, seed)
++    } else if data.len() <= 128 {
++        hash64_17to128(data, &DEFAULT_SECRET, seed)
++    } else if data.len() <= 240 {
++        hash64_129to240(data, &DEFAULT_SECRET, seed)
+     } else {
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         {
+@@ -210,8 +214,12 @@
+ 
+ #[must_use]
+ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
+-    if data.len() <= 240 {
+-        hash128_0to240(data, &DEFAULT_SECRET, seed)
++    if data.len() <= 16 {
++        hash128_0to16(data, &DEFAULT_SECRET, seed)
++    } else if data.len() <= 128 {
++        hash128_17to128(data, &DEFAULT_SECRET, seed)
++    } else if data.len() <= 240 {
++        hash128_129to240(data, &DEFAULT_SECRET, seed)
+     } else {
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         {
+@@ -733,16 +741,6 @@
+     xxh3_avalanche(result)
+ }
+ 
+-fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+-    if data.len() <= 16 {
+-        hash64_0to16(data, secret, seed)
+-    } else if data.len() <= 128 {
+-        hash64_17to128(data, secret, seed)
+-    } else {
+-        hash64_129to240(data, secret, seed)
+-    }
+-}
+-
+ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
+     hash64_large_impl!(
+         data,
+@@ -948,16 +946,6 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
+-fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+-    if data.len() <= 16 {
+-        hash128_0to16(data, secret, seed)
+-    } else if data.len() <= 128 {
+-        hash128_17to128(data, secret, seed)
+-    } else {
+-        hash128_129to240(data, secret, seed)
+-    }
+-}
+-
+ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
+     hash128_large_impl!(
+         data,
