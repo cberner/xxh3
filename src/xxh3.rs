@@ -119,7 +119,7 @@ macro_rules! accumulate_block {
 }
 
 macro_rules! hash_large_helper {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr, $accum_block:expr) => {{
         let data: &[u8] = $data;
         let secret: &[u8] = $secret;
         let mut accumulators = INIT_ACCUMULATORS;
@@ -133,7 +133,7 @@ macro_rules! hash_large_helper {
         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
         let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
         for block in full_blocks.chunks_exact(stripes_per_block) {
-            accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
+            $accum_block(&mut accumulators, block, secret);
             $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
         accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
@@ -149,9 +149,10 @@ macro_rules! hash_large_helper {
 }
 
 macro_rules! hash64_large_impl {
-    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr, $accum_block:expr) => {{
         let secret = $generate($seed);
-        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
+        let accumulators =
+            hash_large_helper!($data, &secret, $scramble, $accum_stripe, $accum_block);
 
         merge_accumulators(
             accumulators,
@@ -162,9 +163,10 @@ macro_rules! hash64_large_impl {
 }
 
 macro_rules! hash128_large_impl {
-    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr, $accum_block:expr) => {{
         let secret = $generate($seed);
-        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
+        let accumulators =
+            hash_large_helper!($data, &secret, $scramble, $accum_stripe, $accum_block);
 
         let low = merge_accumulators(
             accumulators,
@@ -758,6 +760,77 @@ fn accumulate_stripe_generic(
     }
 }
 
+// A whole number of stripes, all of the same block. Each input lane is added to the accumulator next
+// to its own. As that's only a sum, this adds up the lanes in place, and swaps the neighbours once at
+// the end instead of in every stripe
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "sse2")]
+fn accumulate_block_sse2(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    stripes: &[[u8; STRIPE_LENGTH]],
+    secret: &[u8],
+) {
+    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
+    let mut inputs = [_mm_setzero_si128(); 4];
+    let mut sums = inputs;
+    for (sum, accumulator) in sums.iter_mut().zip(accumulators.iter()) {
+        *sum = load_u64s_sse2(accumulator);
+    }
+    for (i, stripe) in stripes.iter().enumerate() {
+        let (data, _) = stripe.as_chunks::<16>();
+        let (secret, _) = secret_window(secret, i * SECRET_CONSUME_RATE).as_chunks::<16>();
+        for j in 0..4 {
+            let x = load_bytes_sse2(&data[j]);
+            let z = _mm_xor_si128(x, load_bytes_sse2(&secret[j]));
+            let product = _mm_mul_epu32(z, _mm_shuffle_epi32::<49>(z));
+            sums[j] = _mm_add_epi64(sums[j], product);
+            inputs[j] = _mm_add_epi64(inputs[j], x);
+        }
+    }
+    for j in 0..4 {
+        let swapped = _mm_shuffle_epi32::<78>(inputs[j]);
+        store_u64s_sse2(&mut accumulators[j], _mm_add_epi64(sums[j], swapped));
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+fn accumulate_block_avx2(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    stripes: &[[u8; STRIPE_LENGTH]],
+    secret: &[u8],
+) {
+    accumulate_block!(accumulators, stripes, secret, accumulate_stripe_avx2);
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+fn accumulate_block_avx512(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    stripes: &[[u8; STRIPE_LENGTH]],
+    secret: &[u8],
+) {
+    accumulate_block!(accumulators, stripes, secret, accumulate_stripe_avx512);
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+fn accumulate_block_neon(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    stripes: &[[u8; STRIPE_LENGTH]],
+    secret: &[u8],
+) {
+    accumulate_block!(accumulators, stripes, secret, accumulate_stripe_neon);
+}
+
+fn accumulate_block_generic(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    stripes: &[[u8; STRIPE_LENGTH]],
+    secret: &[u8],
+) {
+    accumulate_block!(accumulators, stripes, secret, accumulate_stripe_generic);
+}
+
 fn hash64_0(secret: &[u8], seed: u64) -> u64 {
     let mut result = seed;
     result ^= get_u64(secret, 7);
@@ -874,7 +947,8 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
         seed,
         gen_secret_generic,
         scramble_accumulators_generic,
-        accumulate_stripe_generic
+        accumulate_stripe_generic,
+        accumulate_block_generic
     )
 }
 
@@ -886,7 +960,8 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
         seed,
         gen_secret_generic,
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon
     )
 }
 
@@ -898,7 +973,8 @@ fn hash64_large_sse2(data: &[u8], seed: u64) -> u64 {
         seed,
         gen_secret_sse2,
         scramble_accumulators_sse2,
-        accumulate_stripe_sse2
+        accumulate_stripe_sse2,
+        accumulate_block_sse2
     )
 }
 
@@ -910,7 +986,8 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
         seed,
         gen_secret_avx2,
         scramble_accumulators_avx2,
-        accumulate_stripe_avx2
+        accumulate_stripe_avx2,
+        accumulate_block_avx2
     )
 }
 
@@ -922,7 +999,8 @@ fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
         seed,
         gen_secret_avx512,
         scramble_accumulators_avx512,
-        accumulate_stripe_avx512
+        accumulate_stripe_avx512,
+        accumulate_block_avx512
     )
 }
 
@@ -1110,7 +1188,8 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
         seed,
         gen_secret_generic,
         scramble_accumulators_generic,
-        accumulate_stripe_generic
+        accumulate_stripe_generic,
+        accumulate_block_generic
     )
 }
 
@@ -1122,7 +1201,8 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
         seed,
         gen_secret_generic,
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon
     )
 }
 
@@ -1134,7 +1214,8 @@ fn hash128_large_sse2(data: &[u8], seed: u64) -> u128 {
         seed,
         gen_secret_sse2,
         scramble_accumulators_sse2,
-        accumulate_stripe_sse2
+        accumulate_stripe_sse2,
+        accumulate_block_sse2
     )
 }
 
@@ -1146,7 +1227,8 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
         seed,
         gen_secret_avx2,
         scramble_accumulators_avx2,
-        accumulate_stripe_avx2
+        accumulate_stripe_avx2,
+        accumulate_block_avx2
     )
 }
 
@@ -1158,7 +1240,8 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
         seed,
         gen_secret_avx512,
         scramble_accumulators_avx512,
-        accumulate_stripe_avx512
+        accumulate_stripe_avx512,
+        accumulate_block_avx512
     )
 }
 
