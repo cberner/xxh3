@@ -16,7 +16,8 @@ import numpy as np
 KEYS = ["backend", "bits", "seed", "len", "align", "stack"]
 
 
-def load(paths):
+def load(paths, by_stack=False):
+    """Launches with different stack positions count as repetitions, unless by_stack is set"""
     cells, names, info = defaultdict(list), None, []
     for path in paths:
         for line in open(path):
@@ -29,7 +30,7 @@ def load(paths):
             elif not line.startswith("#"):
                 head, *cols = line.rstrip("\n").split(";")
                 b, w, seed, ln, align, shift, _ = head.split(",")
-                key = (b, int(w), int(seed), int(ln), int(align), int(shift))
+                key = (b, int(w), int(seed), int(ln), int(align), int(shift) if by_stack else 0)
                 cells[key].append((path, np.array([np.fromstring(c, sep=" ") for c in cols])))
     return cells, names, info
 
@@ -77,8 +78,9 @@ def main():
     p.add_argument("--group", help="comma separated keys to keep; the others are averaged over")
     p.add_argument("--only", help="comma separated variants to show")
     p.add_argument("--launches", action="store_true", help="show the ratio of every launch")
+    p.add_argument("--by-stack", action="store_true", help="separate the stack positions")
     a = p.parse_args()
-    cells, names, ghz = load(a.files)
+    cells, names, ghz = load(a.files, a.by_stack)
     print(f"# {len(a.files)} launches, core clock {min(ghz):.2f}-{max(ghz):.2f} GHz", file=sys.stderr)
     group = a.group.split(",") if a.group else None
     only = a.only.split(",") if a.only else None
@@ -89,7 +91,8 @@ def main():
             continue
         ln = g[3]
         gb = (lambda t: f"{ln / t:.1f}") if ln != "*" else (lambda t: "-")
-        cell = " ".join(f"{k}={v}" if k not in ("backend",) else str(v) for k, v in zip(KEYS, g) if v != "*")
+        cell = " ".join(f"{k}={v}" if k not in ("backend",) else str(v) for k, v in zip(KEYS, g)
+                        if v != "*" and (k != "stack" or a.by_stack))
         extra = "  " + " ".join(f"{x:.3f}" for x in per) if a.launches else ""
         print(f"{cell:44} {name:16} {base_ns:12.2f} {ns:12.2f} {gb(base_ns):>9} {gb(ns):>7}"
               f" {r:8.4f} [{lo:.4f},{hi:.4f}] {1 / r:7.3f}x{extra}")
