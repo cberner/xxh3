@@ -1004,5 +1004,47 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
     )
 }
 
+// The implementations of the >240 byte path, for ab/ to benchmark individually
+#[cfg(feature = "__bench")]
+pub mod bench {
+    use super::*;
+
+    pub struct Backend {
+        pub name: &'static str,
+        /// # Safety
+        /// The CPU must support the target feature the implementation is named after
+        pub hash64: unsafe fn(&[u8], u64) -> u64,
+        /// # Safety
+        /// The CPU must support the target feature the implementation is named after
+        pub hash128: unsafe fn(&[u8], u64) -> u128,
+    }
+
+    pub static BACKENDS: &[Backend] = &[
+        Backend {
+            name: "generic",
+            hash64: hash64_large_generic,
+            hash128: hash128_large_generic,
+        },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Backend {
+            name: "avx2",
+            hash64: hash64_large_avx2,
+            hash128: hash128_large_avx2,
+        },
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Backend {
+            name: "avx512",
+            hash64: hash64_large_avx512,
+            hash128: hash128_large_avx512,
+        },
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        Backend {
+            name: "neon",
+            hash64: hash64_large_neon,
+            hash128: hash128_large_neon,
+        },
+    ];
+}
+
 #[cfg(test)]
 mod test;
