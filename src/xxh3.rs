@@ -150,17 +150,8 @@ macro_rules! hash_large_helper {
 
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        // Adding a seed of 0 to the default secret doesn't change it. This is a separate copy of
-        // the code because the compiler can do better when the secret is a constant
-        if $seed == 0 {
-            hash64_large_impl!($data, &DEFAULT_SECRET, $scramble, $accum_stripe)
-        } else {
-            hash64_large_impl!($data, &$generate($seed), $scramble, $accum_stripe)
-        }
-    }};
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -172,17 +163,8 @@ macro_rules! hash64_large_impl {
 
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        // Adding a seed of 0 to the default secret doesn't change it. This is a separate copy of
-        // the code because the compiler can do better when the secret is a constant
-        if $seed == 0 {
-            hash128_large_impl!($data, &DEFAULT_SECRET, $scramble, $accum_stripe)
-        } else {
-            hash128_large_impl!($data, &$generate($seed), $scramble, $accum_stripe)
-        }
-    }};
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
