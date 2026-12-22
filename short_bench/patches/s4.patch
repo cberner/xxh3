@@ -1,0 +1,417 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -183,56 +183,90 @@
+ 
+ #[must_use]
+ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+-    if data.len() <= 240 {
+-        hash64_0to240(data, &DEFAULT_SECRET, seed)
++    if data.len() <= 16 {
++        hash64_0to16(data, seed)
++    } else if data.len() <= 128 {
++        hash64_17to128(data, seed)
+     } else {
+-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-        {
+-            if x86_feature_detected!("avx512f") {
+-                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
+-                return unsafe { hash64_large_avx512(data, seed) };
+-            }
+-            if x86_feature_detected!("avx2") {
+-                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+-                return unsafe { hash64_large_avx2(data, seed) };
+-            }
+-        }
+-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+-        {
+-            if aarch64_feature_detected!("neon") {
+-                // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
+-                return unsafe { hash64_large_neon(data, seed) };
+-            }
+-        }
+-        hash64_large_generic(data, seed)
++        hash64_over128(data, seed)
+     }
+ }
+ 
+ #[must_use]
+ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
++    if data.len() <= 16 {
++        hash128_0to16(data, seed)
++    } else if data.len() <= 128 {
++        hash128_17to128(data, seed)
++    } else {
++        hash128_over128(data, seed)
++    }
++}
++
++// The functions for longer inputs aren't inlined, because they need a big stack frame & all of the
++// registers. If they were part of the caller, even the shortest inputs would pay for saving those
++#[inline(never)]
++fn hash64_over128(data: &[u8], seed: u64) -> u64 {
+     if data.len() <= 240 {
+-        hash128_0to240(data, &DEFAULT_SECRET, seed)
++        hash64_129to240(data, seed)
+     } else {
+-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+-        {
+-            if x86_feature_detected!("avx512f") {
+-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
+-                return unsafe { hash128_large_avx512(data, seed) };
+-            }
+-            if x86_feature_detected!("avx2") {
+-                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+-                return unsafe { hash128_large_avx2(data, seed) };
+-            }
+-        }
+-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+-        {
+-            if aarch64_feature_detected!("neon") {
+-                // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
+-                return unsafe { hash128_large_neon(data, seed) };
+-            }
+-        }
+-        hash128_large_generic(data, seed)
+-    }
++        hash64_large(data, seed)
++    }
++}
++
++#[inline(never)]
++fn hash64_large(data: &[u8], seed: u64) -> u64 {
++    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++    {
++        if x86_feature_detected!("avx512f") {
++            // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
++            return unsafe { hash64_large_avx512(data, seed) };
++        }
++        if x86_feature_detected!("avx2") {
++            // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
++            return unsafe { hash64_large_avx2(data, seed) };
++        }
++    }
++    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
++    {
++        if aarch64_feature_detected!("neon") {
++            // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
++            return unsafe { hash64_large_neon(data, seed) };
++        }
++    }
++    hash64_large_generic(data, seed)
++}
++
++#[inline(never)]
++fn hash128_over128(data: &[u8], seed: u64) -> u128 {
++    if data.len() <= 240 {
++        hash128_129to240(data, seed)
++    } else {
++        hash128_large(data, seed)
++    }
++}
++
++#[inline(never)]
++fn hash128_large(data: &[u8], seed: u64) -> u128 {
++    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++    {
++        if x86_feature_detected!("avx512f") {
++            // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
++            return unsafe { hash128_large_avx512(data, seed) };
++        }
++        if x86_feature_detected!("avx2") {
++            // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
++            return unsafe { hash128_large_avx2(data, seed) };
++        }
++    }
++    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
++    {
++        if aarch64_feature_detected!("neon") {
++            // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
++            return unsafe { hash128_large_neon(data, seed) };
++        }
++    }
++    hash128_large_generic(data, seed)
+ }
+ 
+ fn get_u32(data: &[u8], i: usize) -> u32 {
+@@ -644,6 +678,10 @@
+     }
+ }
+ 
++// The functions for inputs of up to 240 bytes use DEFAULT_SECRET themselves, rather than taking it as
++// a parameter, so that the compiler can evaluate everything that depends only on the secret, even if
++// it doesn't inline them
++
+ fn hash64_0(secret: &[u8], seed: u64) -> u64 {
+     let mut result = seed;
+     result ^= get_u64(secret, 7);
+@@ -651,7 +689,8 @@
+     xxh64_avalanche(result)
+ }
+ 
+-fn hash64_1to3(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_1to3(data: &[u8], seed: u64) -> u64 {
++    let secret = &DEFAULT_SECRET;
+     let x1 = u32::from(data[0]);
+     let x2 = u32::from(data[data.len() >> 1]);
+     let x3 = u32::from(*data.last().unwrap());
+@@ -665,7 +704,8 @@
+     xxh64_avalanche(result)
+ }
+ 
+-fn hash64_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u64 {
++fn hash64_4to8(data: &[u8], mut seed: u64) -> u64 {
++    let secret = &DEFAULT_SECRET;
+     #[allow(clippy::cast_possible_truncation)]
+     let truncate_seed = seed as u32;
+     seed ^= u64::from(truncate_seed.swap_bytes()) << 32;
+@@ -676,7 +716,8 @@
+     rrmxmx(x ^ s, data.len() as u64)
+ }
+ 
+-fn hash64_9to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_9to16(data: &[u8], seed: u64) -> u64 {
++    let secret = &DEFAULT_SECRET;
+     let s1 = (get_u64(secret, 3) ^ get_u64(secret, 4)).wrapping_add(seed);
+     let s2 = (get_u64(secret, 5) ^ get_u64(secret, 6)).wrapping_sub(seed);
+     let x1 = get_u64(data, 0) ^ s1;
+@@ -688,59 +729,68 @@
+     xxh3_avalanche(result)
+ }
+ 
+-fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++fn hash64_0to16(data: &[u8], seed: u64) -> u64 {
+     if data.is_empty() {
+-        hash64_0(secret, seed)
++        hash64_0(&DEFAULT_SECRET, seed)
+     } else if data.len() < 4 {
+-        hash64_1to3(data, secret, seed)
++        hash64_1to3(data, seed)
+     } else if data.len() <= 8 {
+-        hash64_4to8(data, secret, seed)
++        hash64_4to8(data, seed)
+     } else {
+-        hash64_9to16(data, secret, seed)
+-    }
+-}
+-
+-fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
++        hash64_9to16(data, seed)
++    }
++}
++
++fn hash64_17to128(data: &[u8], seed: u64) -> u64 {
++    let secret = &DEFAULT_SECRET;
++    let len = data.len();
++    let mut result = PRIME64[0].wrapping_mul(len as u64);
++    if len > 32 {
++        if len > 64 {
++            if len > 96 {
++                result = result.wrapping_add(mix16(&data[48..], &secret[96..], seed));
++                result = result.wrapping_add(mix16(&data[len - 64..], &secret[112..], seed));
++            }
++            result = result.wrapping_add(mix16(&data[32..], &secret[64..], seed));
++            result = result.wrapping_add(mix16(&data[len - 48..], &secret[80..], seed));
++        }
++        result = result.wrapping_add(mix16(&data[16..], &secret[32..], seed));
++        result = result.wrapping_add(mix16(&data[len - 32..], &secret[48..], seed));
++    }
++    result = result.wrapping_add(mix16(data, secret, seed));
++    result = result.wrapping_add(mix16(&data[len - 16..], &secret[16..], seed));
++    xxh3_avalanche(result)
++}
++
++#[inline(never)]
++fn hash64_129to240(data: &[u8], seed: u64) -> u64 {
++    let secret = &DEFAULT_SECRET;
++    let (first, rest) = data.split_first_chunk::<128>().unwrap();
++    let (first, _) = first.as_chunks::<16>();
++    let (first_secrets, _) = secret.as_chunks::<16>();
++    let (rest, _) = rest.as_chunks::<16>();
++    let (rest_secrets, _) = secret[3..].as_chunks::<16>();
++
++    // The rounds after the first 128 bytes don't depend on the avalanche before them, so do both at
++    // once. If the first 8 rounds had a loop of their own, LLVM would unroll and vectorize it, only
++    // to move everything back into general purpose registers for the multiplications, which made
++    // this function slower by a third on x86_64
+     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+-    let iterations = (data.len() - 1) / 32;
+-    for i in (0..=iterations).rev() {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[32 * i..], seed));
+-        result = result.wrapping_add(mix16(
+-            &data[data.len() - 16 * (i + 1)..],
+-            &secret[32 * i + 16..],
+-            seed,
+-        ));
+-    }
+-    xxh3_avalanche(result)
+-}
+-
+-fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+-    let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+-    for i in 0..8 {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
+-    }
+-    result = xxh3_avalanche(result);
+-    let iterations = data.len() / 16;
+-    for i in 8..iterations {
+-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
+-    }
++    let mut rest_result = 0u64;
++    for (i, (data, secret)) in first.iter().zip(first_secrets).enumerate() {
++        result = result.wrapping_add(mix16(data, secret, seed));
++        if let Some(data) = rest.get(i) {
++            rest_result = rest_result.wrapping_add(mix16(data, &rest_secrets[i], seed));
++        }
++    }
++    result = xxh3_avalanche(result).wrapping_add(rest_result);
+     result = result.wrapping_add(mix16(
+-        &data[data.len() - 16..],
++        data.last_chunk::<16>().unwrap(),
+         &secret[MIN_SECRET_SIZE - 17..],
+         seed,
+     ));
+ 
+     xxh3_avalanche(result)
+-}
+-
+-fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+-    if data.len() <= 16 {
+-        hash64_0to16(data, secret, seed)
+-    } else if data.len() <= 128 {
+-        hash64_17to128(data, secret, seed)
+-    } else {
+-        hash64_129to240(data, secret, seed)
+-    }
+ }
+ 
+ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
+@@ -795,7 +845,8 @@
+     high | low
+ }
+ 
+-fn hash128_1to3(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_1to3(data: &[u8], seed: u64) -> u128 {
++    let secret = &DEFAULT_SECRET;
+     let x1 = u32::from(data[0]);
+     let x2 = u32::from(data[data.len() >> 1]);
+     let x3 = u32::from(*data.last().unwrap());
+@@ -811,7 +862,8 @@
+     high | low
+ }
+ 
+-fn hash128_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u128 {
++fn hash128_4to8(data: &[u8], mut seed: u64) -> u128 {
++    let secret = &DEFAULT_SECRET;
+     #[allow(clippy::cast_possible_truncation)]
+     let truncate_seed = seed as u32;
+     seed ^= u64::from(truncate_seed.swap_bytes()) << 32;
+@@ -840,7 +892,8 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
+-fn hash128_9to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_9to16(data: &[u8], seed: u64) -> u128 {
++    let secret = &DEFAULT_SECRET;
+     let s_low = (get_u64(secret, 4) ^ get_u64(secret, 5)).wrapping_sub(seed);
+     let s_high = (get_u64(secret, 6) ^ get_u64(secret, 7)).wrapping_add(seed);
+     let x_low = get_u64(data, 0);
+@@ -868,19 +921,20 @@
+     (u128::from(r2_high) << 64) | u128::from(r2_low)
+ }
+ 
+-fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++fn hash128_0to16(data: &[u8], seed: u64) -> u128 {
+     if data.is_empty() {
+-        hash128_0(secret, seed)
++        hash128_0(&DEFAULT_SECRET, seed)
+     } else if data.len() < 4 {
+-        hash128_1to3(data, secret, seed)
++        hash128_1to3(data, seed)
+     } else if data.len() <= 8 {
+-        hash128_4to8(data, secret, seed)
++        hash128_4to8(data, seed)
+     } else {
+-        hash128_9to16(data, secret, seed)
+-    }
+-}
+-
+-fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++        hash128_9to16(data, seed)
++    }
++}
++
++fn hash128_17to128(data: &[u8], seed: u64) -> u128 {
++    let secret = &DEFAULT_SECRET;
+     let len = data.len();
+     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
+     if len > 32 {
+@@ -904,36 +958,31 @@
+     (u128::from(r_high) << 64) | u128::from(r_low)
+ }
+ 
+-fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
++#[inline(never)]
++fn hash128_129to240(data: &[u8], seed: u64) -> u128 {
++    let secret = &DEFAULT_SECRET;
+     let len = data.len();
+-    let iterations = len / 32;
+     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
+ 
+-    for i in 0..4 {
+-        state = mix32(
+-            state,
+-            &data[32 * i..],
+-            &data[32 * i + 16..],
+-            &secret[32 * i..],
+-            seed,
+-        );
++    let (head, tail) = data.split_first_chunk::<128>().unwrap();
++    let (head, _) = head.as_chunks::<32>();
++    let (secrets, _) = secret.as_chunks::<32>();
++    for (data, secret) in head.iter().zip(secrets) {
++        state = mix32(state, &data[..16], &data[16..], secret, seed);
+     }
+     state.0 = xxh3_avalanche(state.0);
+     state.1 = xxh3_avalanche(state.1);
+ 
+-    for i in 4..iterations {
+-        state = mix32(
+-            state,
+-            &data[32 * i..],
+-            &data[32 * i + 16..],
+-            &secret[3 + 32 * (i - 4)..],
+-            seed,
+-        );
+-    }
++    let (tail, _) = tail.as_chunks::<32>();
++    let (secrets, _) = secret[3..].as_chunks::<32>();
++    for (data, secret) in tail.iter().zip(secrets) {
++        state = mix32(state, &data[..16], &data[16..], secret, seed);
++    }
++    let last = data.last_chunk::<32>().unwrap();
+     state = mix32(
+         state,
+-        &data[len - 16..],
+-        &data[len - 32..],
++        &last[16..],
++        &last[..16],
+         &secret[MIN_SECRET_SIZE - 33..],
+         0u64.wrapping_sub(seed),
+     );
+@@ -946,16 +995,6 @@
+     r_high = 0u64.wrapping_sub(xxh3_avalanche(r_high));
+ 
+     (u128::from(r_high) << 64) | u128::from(r_low)
+-}
+-
+-fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+-    if data.len() <= 16 {
+-        hash128_0to16(data, secret, seed)
+-    } else if data.len() <= 128 {
+-        hash128_17to128(data, secret, seed)
+-    } else {
+-        hash128_129to240(data, secret, seed)
+-    }
+ }
+ 
+ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
