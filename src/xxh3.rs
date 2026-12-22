@@ -379,6 +379,65 @@ fn finish128(
     (u128::from(high) << 64) | u128::from(low)
 }
 
+/// Hashes with one seed. Creating this once is faster than passing the same seed to
+/// `hash64_with_seed` or `hash128_with_seed` repeatedly, when hashing more than 240 bytes
+#[derive(Clone)]
+#[repr(align(64))]
+pub struct Seeded {
+    secret: [u8; DEFAULT_SECRET.len()],
+    seed: u64,
+}
+
+impl Seeded {
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            secret: gen_secret_generic(seed),
+            seed,
+        }
+    }
+
+    /// The same as `hash64_with_seed(data, seed)`
+    #[must_use]
+    pub fn hash64(&self, data: &[u8]) -> u64 {
+        if data.len() <= 240 {
+            hash64_0to240(data, &DEFAULT_SECRET, self.seed)
+        } else {
+            hash64_with_secret(data, &self.secret)
+        }
+    }
+
+    /// The same as `hash128_with_seed(data, seed)`
+    #[must_use]
+    pub fn hash128(&self, data: &[u8]) -> u128 {
+        if data.len() <= 240 {
+            hash128_0to240(data, &DEFAULT_SECRET, self.seed)
+        } else {
+            hash128_with_secret(data, &self.secret)
+        }
+    }
+}
+
+/// The same as `hash64_with_seed` with a seed of 0, but faster
+#[must_use]
+pub fn hash64(data: &[u8]) -> u64 {
+    if data.len() <= 240 {
+        hash64_0to240(data, &DEFAULT_SECRET, 0)
+    } else {
+        hash64_with_secret(data, &DEFAULT_SECRET)
+    }
+}
+
+/// The same as `hash128_with_seed` with a seed of 0, but faster
+#[must_use]
+pub fn hash128(data: &[u8]) -> u128 {
+    if data.len() <= 240 {
+        hash128_0to240(data, &DEFAULT_SECRET, 0)
+    } else {
+        hash128_with_secret(data, &DEFAULT_SECRET)
+    }
+}
+
 fn get_u32(data: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(
         data[i * size_of::<u32>()..(i + 1) * size_of::<u32>()]
@@ -619,6 +678,7 @@ fn mul128_and_xor(x: u64, y: u64) -> u64 {
     (z as u64 ^ (z >> 64) as u64)
 }
 
+#[inline(always)]
 fn mix16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let x1 = get_u64(data, 0);
     let x2 = get_u64(data, 1);
@@ -628,6 +688,7 @@ fn mix16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     mul128_and_xor(x1 ^ s1, x2 ^ s2)
 }
 
+#[inline(always)]
 fn mix32(state: (u64, u64), data1: &[u8], data2: &[u8], secret: &[u8], seed: u64) -> (u64, u64) {
     let (mut r_low, mut r_high) = state;
 
@@ -788,6 +849,7 @@ fn accumulate_stripe_generic(
     }
 }
 
+#[inline(always)]
 fn hash64_0(secret: &[u8], seed: u64) -> u64 {
     let mut result = seed;
     result ^= get_u64(secret, 7);
@@ -795,6 +857,7 @@ fn hash64_0(secret: &[u8], seed: u64) -> u64 {
     xxh64_avalanche(result)
 }
 
+#[inline(always)]
 fn hash64_1to3(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let x1 = u32::from(data[0]);
     let x2 = u32::from(data[data.len() >> 1]);
@@ -809,6 +872,7 @@ fn hash64_1to3(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh64_avalanche(result)
 }
 
+#[inline(always)]
 fn hash64_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u64 {
     #[allow(clippy::cast_possible_truncation)]
     let truncate_seed = seed as u32;
@@ -820,6 +884,7 @@ fn hash64_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u64 {
     rrmxmx(x ^ s, data.len() as u64)
 }
 
+#[inline(always)]
 fn hash64_9to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let s1 = (get_u64(secret, 3) ^ get_u64(secret, 4)).wrapping_add(seed);
     let s2 = (get_u64(secret, 5) ^ get_u64(secret, 6)).wrapping_sub(seed);
@@ -832,6 +897,7 @@ fn hash64_9to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh3_avalanche(result)
 }
 
+#[inline(always)]
 fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     if data.is_empty() {
         hash64_0(secret, seed)
@@ -844,6 +910,7 @@ fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     }
 }
 
+#[inline(always)]
 fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
     let iterations = (data.len() - 1) / 32;
@@ -858,6 +925,7 @@ fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh3_avalanche(result)
 }
 
+#[inline(always)]
 fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
     for i in 0..8 {
@@ -877,6 +945,7 @@ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh3_avalanche(result)
 }
 
+#[inline(always)]
 fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     if data.len() <= 16 {
         hash64_0to16(data, secret, seed)
@@ -932,12 +1001,14 @@ fn hash64_seeded_avx512(data: &[u8], seed: u64) -> u64 {
     )
 }
 
+#[inline(always)]
 fn hash128_0(secret: &[u8], seed: u64) -> u128 {
     let high = u128::from(hash64_0(&secret[3 * 8..], seed)) << 64;
     let low = u128::from(hash64_0(&secret[8..], seed));
     high | low
 }
 
+#[inline(always)]
 fn hash128_1to3(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let x1 = u32::from(data[0]);
     let x2 = u32::from(data[data.len() >> 1]);
@@ -954,6 +1025,7 @@ fn hash128_1to3(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     high | low
 }
 
+#[inline(always)]
 fn hash128_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u128 {
     #[allow(clippy::cast_possible_truncation)]
     let truncate_seed = seed as u32;
@@ -983,6 +1055,7 @@ fn hash128_4to8(data: &[u8], secret: &[u8], mut seed: u64) -> u128 {
     (u128::from(r_high) << 64) | u128::from(r_low)
 }
 
+#[inline(always)]
 fn hash128_9to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let s_low = (get_u64(secret, 4) ^ get_u64(secret, 5)).wrapping_sub(seed);
     let s_high = (get_u64(secret, 6) ^ get_u64(secret, 7)).wrapping_add(seed);
@@ -1011,6 +1084,7 @@ fn hash128_9to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r2_high) << 64) | u128::from(r2_low)
 }
 
+#[inline(always)]
 fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     if data.is_empty() {
         hash128_0(secret, seed)
@@ -1023,6 +1097,7 @@ fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     }
 }
 
+#[inline(always)]
 fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let len = data.len();
     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
@@ -1047,6 +1122,7 @@ fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r_high) << 64) | u128::from(r_low)
 }
 
+#[inline(always)]
 fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let len = data.len();
     let iterations = len / 32;
@@ -1091,6 +1167,7 @@ fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r_high) << 64) | u128::from(r_low)
 }
 
+#[inline(always)]
 fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     if data.len() <= 16 {
         hash128_0to16(data, secret, seed)
@@ -1301,6 +1378,91 @@ bench_entry!(bench_hash64_avx512, hash64_large_avx512, u64);
 #[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
 bench_entry!(bench_hash128_avx512, hash128_large_avx512, u128);
 
+#[cfg(feature = "__bench")]
+unsafe fn bench_hash64_generic_state(data: &[u8], state: u64) -> u64 {
+    if data.len() <= 240 {
+        return 0;
+    }
+    #[allow(clippy::multiple_unsafe_ops_per_block)]
+    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
+    let (accumulators, state) = unsafe {
+        let state = usize::try_from(state).unwrap_unchecked();
+        let state = &*core::ptr::with_exposed_provenance::<Seeded>(state);
+        (accumulate_large_generic(data, &state.secret), state)
+    };
+    finish64(&accumulators, &state.secret, data.len())
+}
+#[cfg(feature = "__bench")]
+unsafe fn bench_hash128_generic_state(data: &[u8], state: u64) -> u128 {
+    if data.len() <= 240 {
+        return 0;
+    }
+    #[allow(clippy::multiple_unsafe_ops_per_block)]
+    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
+    let (accumulators, state) = unsafe {
+        let state = usize::try_from(state).unwrap_unchecked();
+        let state = &*core::ptr::with_exposed_provenance::<Seeded>(state);
+        (accumulate_large_generic(data, &state.secret), state)
+    };
+    finish128(&accumulators, &state.secret, data.len())
+}
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+unsafe fn bench_hash64_avx2_state(data: &[u8], state: u64) -> u64 {
+    if data.len() <= 240 {
+        return 0;
+    }
+    #[allow(clippy::multiple_unsafe_ops_per_block)]
+    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
+    let (accumulators, state) = unsafe {
+        let state = usize::try_from(state).unwrap_unchecked();
+        let state = &*core::ptr::with_exposed_provenance::<Seeded>(state);
+        (accumulate_large_avx2(data, &state.secret), state)
+    };
+    finish64(&accumulators, &state.secret, data.len())
+}
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+unsafe fn bench_hash128_avx2_state(data: &[u8], state: u64) -> u128 {
+    if data.len() <= 240 {
+        return 0;
+    }
+    #[allow(clippy::multiple_unsafe_ops_per_block)]
+    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
+    let (accumulators, state) = unsafe {
+        let state = usize::try_from(state).unwrap_unchecked();
+        let state = &*core::ptr::with_exposed_provenance::<Seeded>(state);
+        (accumulate_large_avx2(data, &state.secret), state)
+    };
+    finish128(&accumulators, &state.secret, data.len())
+}
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+unsafe fn bench_hash64_avx512_state(data: &[u8], state: u64) -> u64 {
+    if data.len() <= 240 {
+        return 0;
+    }
+    #[allow(clippy::multiple_unsafe_ops_per_block)]
+    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
+    let (accumulators, state) = unsafe {
+        let state = usize::try_from(state).unwrap_unchecked();
+        let state = &*core::ptr::with_exposed_provenance::<Seeded>(state);
+        (accumulate_large_avx512(data, &state.secret), state)
+    };
+    finish64(&accumulators, &state.secret, data.len())
+}
+#[cfg(all(feature = "__bench", any(target_arch = "x86", target_arch = "x86_64")))]
+unsafe fn bench_hash128_avx512_state(data: &[u8], state: u64) -> u128 {
+    if data.len() <= 240 {
+        return 0;
+    }
+    #[allow(clippy::multiple_unsafe_ops_per_block)]
+    // SAFETY: the caller checked that the CPU supports the backend, and passes a valid state
+    let (accumulators, state) = unsafe {
+        let state = usize::try_from(state).unwrap_unchecked();
+        let state = &*core::ptr::with_exposed_provenance::<Seeded>(state);
+        (accumulate_large_avx512(data, &state.secret), state)
+    };
+    finish128(&accumulators, &state.secret, data.len())
+}
+
 /// (backend, function) pairs
 #[cfg(feature = "__bench")]
 pub const BENCH_ENTRIES: &[(&str, BenchFn)] = &[
@@ -1314,6 +1476,19 @@ pub const BENCH_ENTRIES: &[(&str, BenchFn)] = &[
     ("avx512", BenchFn::Hash64(bench_hash64_avx512)),
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     ("avx512", BenchFn::Hash128(bench_hash128_avx512)),
+    ("generic:state", BenchFn::Hash64(bench_hash64_generic_state)),
+    (
+        "generic:state",
+        BenchFn::Hash128(bench_hash128_generic_state),
+    ),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx2:state", BenchFn::Hash64(bench_hash64_avx2_state)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx2:state", BenchFn::Hash128(bench_hash128_avx2_state)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx512:state", BenchFn::Hash64(bench_hash64_avx512_state)),
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    ("avx512:state", BenchFn::Hash128(bench_hash128_avx512_state)),
 ];
 
 #[cfg(test)]
