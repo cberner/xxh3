@@ -118,20 +118,6 @@ macro_rules! accumulate_block {
     }};
 }
 
-// If there are at least $count stripes left, accumulates that many without a loop
-macro_rules! accumulate_chunk {
-    ($count:literal, $acc:ident, $stripes:ident, $secret:ident, $offset:ident, $accum_stripe:expr) => {
-        if let Some((chunk, rest)) = $stripes.split_first_chunk::<$count>() {
-            for (i, stripe) in chunk.iter().enumerate() {
-                let secret = secret_window($secret, $offset + i * SECRET_CONSUME_RATE);
-                $accum_stripe(&mut $acc, stripe, secret);
-            }
-            $stripes = rest;
-            $offset += $count * SECRET_CONSUME_RATE;
-        }
-    };
-}
-
 macro_rules! hash_large_helper {
     ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
         let data: &[u8] = $data;
@@ -150,42 +136,7 @@ macro_rules! hash_large_helper {
             accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
             $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
-        // Up to 15 stripes
-        let mut stripes = last_block;
-        let mut secret_offset = 0;
-        accumulate_chunk!(
-            8,
-            accumulators,
-            stripes,
-            secret,
-            secret_offset,
-            $accum_stripe
-        );
-        accumulate_chunk!(
-            4,
-            accumulators,
-            stripes,
-            secret,
-            secret_offset,
-            $accum_stripe
-        );
-        accumulate_chunk!(
-            2,
-            accumulators,
-            stripes,
-            secret,
-            secret_offset,
-            $accum_stripe
-        );
-        accumulate_chunk!(
-            1,
-            accumulators,
-            stripes,
-            secret,
-            secret_offset,
-            $accum_stripe
-        );
-        let _ = (stripes, secret_offset);
+        accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
 
         $accum_stripe(
             &mut accumulators,
