@@ -1,0 +1,33 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..dc6526a 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -449,10 +449,10 @@ fn scramble_accumulators_generic(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+-    for (i, x) in accumulators.iter_mut().enumerate() {
+-        let s = get_u64(secret, i);
++    let (secret, _) = secret.as_chunks::<8>();
++    for (x, secret) in accumulators.iter_mut().zip(secret) {
+         *x = xorshift(*x, 47);
+-        *x ^= s;
++        *x ^= u64::from_le_bytes(*secret);
+         *x = x.wrapping_mul(PRIME32[0]);
+     }
+ }
+@@ -635,9 +635,11 @@ fn accumulate_stripe_generic(
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+-    for i in 0..accumulators.len() {
+-        let x = get_u64(data, i);
+-        let y = x ^ get_u64(secret, i);
++    let (data, _) = data.as_chunks::<8>();
++    let (secret, _) = secret.as_chunks::<8>();
++    for (i, (data, secret)) in data.iter().zip(secret).enumerate() {
++        let x = u64::from_le_bytes(*data);
++        let y = x ^ u64::from_le_bytes(*secret);
+         accumulators[i ^ 1] = accumulators[i ^ 1].wrapping_add(x);
+         let z = (y & 0xFFFF_FFFF) * (y >> 32);
+         accumulators[i] = accumulators[i].wrapping_add(z);

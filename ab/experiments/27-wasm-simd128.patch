@@ -1,0 +1,202 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..40042ad 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -34,6 +34,9 @@ use core::mem::size_of;
+ // little-endian order xxh3 is defined in only on a little-endian target
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ use core::arch::aarch64::*;
++// WebAssembly can't detect features at runtime: a module that uses SIMD fails to load without it
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++use core::arch::wasm32::*;
+ #[cfg(target_arch = "x86")]
+ use core::arch::x86::*;
+ #[cfg(target_arch = "x86_64")]
+@@ -204,7 +207,14 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+                 return unsafe { hash64_large_neon(data, seed) };
+             }
+         }
+-        hash64_large_generic(data, seed)
++        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++        {
++            hash64_large_wasm(data, seed)
++        }
++        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
++        {
++            hash64_large_generic(data, seed)
++        }
+     }
+ }
+ 
+@@ -231,7 +241,14 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
+                 return unsafe { hash128_large_neon(data, seed) };
+             }
+         }
+-        hash128_large_generic(data, seed)
++        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++        {
++            hash128_large_wasm(data, seed)
++        }
++        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
++        {
++            hash128_large_generic(data, seed)
++        }
+     }
+ }
+ 
+@@ -445,6 +462,89 @@ fn scramble_accumulators_neon(
+     }
+ }
+ 
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn load_wasm(bytes: &[u8; 16]) -> v128 {
++    // SAFETY: bytes is valid for a 16 byte read, and v128_load has no alignment requirement
++    unsafe { v128_load(bytes.as_ptr().cast()) }
++}
++
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn load_u64s_wasm(values: &[u64; 2]) -> v128 {
++    // SAFETY: values is valid for a 16 byte read, and v128_load has no alignment requirement
++    unsafe { v128_load(values.as_ptr().cast()) }
++}
++
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn store_u64s_wasm(values: &mut [u64; 2], value: v128) {
++    // SAFETY: values is valid for a 16 byte write, and v128_store has no alignment requirement
++    unsafe { v128_store(values.as_mut_ptr().cast(), value) }
++}
++
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn scramble_accumulators_wasm(
++    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    secret: &[u8; STRIPE_LENGTH],
++) {
++    let prime = u64x2_splat(PRIME32[0]);
++
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (secret, _) = secret.as_chunks::<16>();
++    for (accumulator, secret) in accumulators.iter_mut().zip(secret) {
++        let a = load_u64s_wasm(accumulator);
++        let b = v128_xor(a, u64x2_shr(a, 47));
++        let c = v128_xor(b, load_wasm(secret));
++        store_u64s_wasm(accumulator, i64x2_mul(c, prime));
++    }
++}
++
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn accumulate_stripe_wasm(
++    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    data: &[u8; STRIPE_LENGTH],
++    secret: &[u8; STRIPE_LENGTH],
++) {
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (data, _) = data.as_chunks::<16>();
++    let (data, _) = data.as_chunks::<2>();
++    let (secret, _) = secret.as_chunks::<16>();
++    let (secret, _) = secret.as_chunks::<2>();
++    for ((accumulators, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
++        let x0 = load_wasm(&data[0]);
++        let x1 = load_wasm(&data[1]);
++
++        // The low & high halves of all 4 lanes of the two vectors
++        let z0 = v128_xor(x0, load_wasm(&secret[0]));
++        let z1 = v128_xor(x1, load_wasm(&secret[1]));
++        let z_low = u32x4_shuffle::<0, 2, 4, 6>(z0, z1);
++        let z_high = u32x4_shuffle::<1, 3, 5, 7>(z0, z1);
++
++        let product0 = u64x2_extmul_low_u32x4(z_low, z_high);
++        let product1 = u64x2_extmul_high_u32x4(z_low, z_high);
++        let sum0 = u64x2_add(product0, u64x2_shuffle::<1, 0>(x0, x0));
++        let sum1 = u64x2_add(product1, u64x2_shuffle::<1, 0>(x1, x1));
++
++        let result0 = u64x2_add(load_u64s_wasm(&accumulators[0]), sum0);
++        let result1 = u64x2_add(load_u64s_wasm(&accumulators[1]), sum1);
++        store_u64s_wasm(&mut accumulators[0], result0);
++        store_u64s_wasm(&mut accumulators[1], result1);
++    }
++}
++
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn gen_secret_wasm(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
++    let delta = u64x2(seed, 0u64.wrapping_sub(seed));
++    let mut output = [0u8; DEFAULT_SECRET.len()];
++    let (default_secret, _) = DEFAULT_SECRET.as_chunks::<16>();
++    let (chunks, _) = output.as_chunks_mut::<16>();
++    for (input, output) in default_secret.iter().zip(chunks) {
++        let value = u64x2_add(load_wasm(input), delta);
++        // SAFETY: output is valid for a 16 byte write, and v128_store has no alignment requirement
++        unsafe { v128_store(output.as_mut_ptr().cast(), value) };
++    }
++    output
++}
++
+ fn scramble_accumulators_generic(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+     secret: &[u8; STRIPE_LENGTH],
+@@ -743,6 +843,17 @@ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+     }
+ }
+ 
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn hash64_large_wasm(data: &[u8], seed: u64) -> u64 {
++    hash64_large_impl!(
++        data,
++        seed,
++        gen_secret_wasm,
++        scramble_accumulators_wasm,
++        accumulate_stripe_wasm
++    )
++}
++
+ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
+     hash64_large_impl!(
+         data,
+@@ -958,6 +1069,17 @@ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+     }
+ }
+ 
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++fn hash128_large_wasm(data: &[u8], seed: u64) -> u128 {
++    hash128_large_impl!(
++        data,
++        seed,
++        gen_secret_wasm,
++        scramble_accumulators_wasm,
++        accumulate_stripe_wasm
++    )
++}
++
+ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
+     hash128_large_impl!(
+         data,
+@@ -1025,6 +1147,12 @@ pub mod bench {
+             hash64: hash64_large_generic,
+             hash128: hash128_large_generic,
+         },
++        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++        Backend {
++            name: "wasm",
++            hash64: hash64_large_wasm,
++            hash128: hash128_large_wasm,
++        },
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         Backend {
+             name: "avx2",
+diff --git a/src/xxh3/test.rs b/src/xxh3/test.rs
+index 3b8f521..84c7245 100644
+--- a/src/xxh3/test.rs
++++ b/src/xxh3/test.rs
+@@ -193,6 +193,12 @@ fn large_input_implementations() -> Vec<Implementation> {
+             });
+         }
+     }
++    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
++    implementations.push(Implementation {
++        name: "wasm",
++        hash64: hash64_large_wasm,
++        hash128: hash128_large_wasm,
++    });
+     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+     {
+         if is_aarch64_feature_detected!("neon") {

@@ -1,0 +1,27 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..4a565aa 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -635,12 +635,16 @@ fn accumulate_stripe_generic(
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+-    for i in 0..accumulators.len() {
+-        let x = get_u64(data, i);
+-        let y = x ^ get_u64(secret, i);
+-        accumulators[i ^ 1] = accumulators[i ^ 1].wrapping_add(x);
+-        let z = (y & 0xFFFF_FFFF) * (y >> 32);
+-        accumulators[i] = accumulators[i].wrapping_add(z);
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (data, _) = data.as_chunks::<16>();
++    let (secret, _) = secret.as_chunks::<16>();
++    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
++        let x = [get_u64(data, 0), get_u64(data, 1)];
++        let y = [x[0] ^ get_u64(secret, 0), x[1] ^ get_u64(secret, 1)];
++        for i in 0..2 {
++            let z = (y[i] & 0xFFFF_FFFF) * (y[i] >> 32);
++            accumulator[i] = accumulator[i].wrapping_add(x[1 - i]).wrapping_add(z);
++        }
+     }
+ }
+ 

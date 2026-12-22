@@ -1,0 +1,69 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..83fe26c 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -560,24 +560,50 @@ fn accumulate_stripe_neon(
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
++    let (accumulators, scalar) = accumulators.split_at_mut(6);
+     let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (words, _) = data.as_chunks::<8>();
++    let (secret_words, _) = secret.as_chunks::<8>();
+     let (data, _) = data.as_chunks::<16>();
+     let (secret, _) = secret.as_chunks::<16>();
+-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
+-        let x = load_bytes_neon(data);
+-        let s = load_bytes_neon(secret);
+-        let x64 = vreinterpretq_u64_u8(x);
+-        let y = vextq_u64(x64, x64, 1);
+-
+-        let result = load_u64s_neon(accumulator);
+-        let result = vaddq_u64(result, y);
+ 
+-        let z = vreinterpretq_u64_u8(veorq_u8(x, s));
+-        let z_low = vmovn_u64(z);
+-        let z_high = vshrn_n_u64(z, 32);
+-
+-        let result = vmlal_u32(result, z_low, z_high);
+-        store_u64s_neon(accumulator, result);
++    let x0 = vreinterpretq_u64_u8(load_bytes_neon(&data[0]));
++    let x1 = vreinterpretq_u64_u8(load_bytes_neon(&data[1]));
++    let s0 = vreinterpretq_u64_u8(load_bytes_neon(&secret[0]));
++    let s1 = vreinterpretq_u64_u8(load_bytes_neon(&secret[1]));
++
++    // The low & high halves of all 4 lanes of the two vectors
++    let z0 = vreinterpretq_u32_u64(veorq_u64(x0, s0));
++    let z1 = vreinterpretq_u32_u64(veorq_u64(x1, s1));
++    let z_low = vuzp1q_u32(z0, z1);
++    let z_high = vuzp2q_u32(z0, z1);
++
++    let y0 = vextq_u64(x0, x0, 1);
++    let y1 = vextq_u64(x1, x1, 1);
++    let sum0 = vmlal_u32(y0, vget_low_u32(z_low), vget_low_u32(z_high));
++    let sum1 = vmlal_high_u32(y1, z_low, z_high);
++
++    let result0 = vaddq_u64(load_u64s_neon(&accumulators[0]), sum0);
++    let result1 = vaddq_u64(load_u64s_neon(&accumulators[1]), sum1);
++    store_u64s_neon(&mut accumulators[0], result0);
++    store_u64s_neon(&mut accumulators[1], result1);
++
++    let x = vreinterpretq_u64_u8(load_bytes_neon(&data[2]));
++    let s = vreinterpretq_u64_u8(load_bytes_neon(&secret[2]));
++    let z = veorq_u64(x, s);
++    let sum = vmlal_u32(vextq_u64(x, x, 1), vmovn_u64(z), vshrn_n_u64(z, 32));
++    let result = vaddq_u64(load_u64s_neon(&accumulators[2]), sum);
++    store_u64s_neon(&mut accumulators[2], result);
++
++    // Many cores have only 1 or 2 SIMD multipliers, but separate scalar ones
++    let x = [u64::from_le_bytes(words[6]), u64::from_le_bytes(words[7])];
++    let z = [
++        x[0] ^ u64::from_le_bytes(secret_words[6]),
++        x[1] ^ u64::from_le_bytes(secret_words[7]),
++    ];
++    for i in 0..2 {
++        let product = (z[i] & 0xFFFF_FFFF) * (z[i] >> 32);
++        scalar[i] = scalar[i].wrapping_add(x[1 - i]).wrapping_add(product);
+     }
+ }
+ 

@@ -1,0 +1,141 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..36b87c7 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -181,6 +181,66 @@ macro_rules! hash128_large_impl {
+     }};
+ }
+ 
++#[cfg(all(feature = "std", any(target_arch = "x86", target_arch = "x86_64")))]
++mod dispatch64 {
++    use super::*;
++    use core::sync::atomic::{AtomicPtr, Ordering};
++
++    type Hash = unsafe fn(&[u8], u64) -> u64;
++
++    static HASH: AtomicPtr<()> = AtomicPtr::new(initialize as *mut ());
++
++    fn initialize(data: &[u8], seed: u64) -> u64 {
++        let hash: Hash = if x86_feature_detected!("avx512f") {
++            hash64_large_avx512
++        } else if x86_feature_detected!("avx2") {
++            hash64_large_avx2
++        } else {
++            hash64_large_generic
++        };
++        HASH.store(hash as *mut (), Ordering::Relaxed);
++        // SAFETY: the CPU supports the feature
++        unsafe { hash(data, seed) }
++    }
++
++    pub fn hash(data: &[u8], seed: u64) -> u64 {
++        // SAFETY: HASH only ever holds pointers to functions of this type
++        let hash = unsafe { core::mem::transmute::<*mut (), Hash>(HASH.load(Ordering::Relaxed)) };
++        // SAFETY: the CPU supports the features of the function that was stored
++        unsafe { hash(data, seed) }
++    }
++}
++
++#[cfg(all(feature = "std", any(target_arch = "x86", target_arch = "x86_64")))]
++mod dispatch128 {
++    use super::*;
++    use core::sync::atomic::{AtomicPtr, Ordering};
++
++    type Hash = unsafe fn(&[u8], u64) -> u128;
++
++    static HASH: AtomicPtr<()> = AtomicPtr::new(initialize as *mut ());
++
++    fn initialize(data: &[u8], seed: u64) -> u128 {
++        let hash: Hash = if x86_feature_detected!("avx512f") {
++            hash128_large_avx512
++        } else if x86_feature_detected!("avx2") {
++            hash128_large_avx2
++        } else {
++            hash128_large_generic
++        };
++        HASH.store(hash as *mut (), Ordering::Relaxed);
++        // SAFETY: the CPU supports the feature
++        unsafe { hash(data, seed) }
++    }
++
++    pub fn hash(data: &[u8], seed: u64) -> u128 {
++        // SAFETY: HASH only ever holds pointers to functions of this type
++        let hash = unsafe { core::mem::transmute::<*mut (), Hash>(HASH.load(Ordering::Relaxed)) };
++        // SAFETY: the CPU supports the features of the function that was stored
++        unsafe { hash(data, seed) }
++    }
++}
++
+ #[must_use]
+ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+     if data.len() <= 240 {
+@@ -188,13 +248,20 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+     } else {
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         {
+-            if x86_feature_detected!("avx512f") {
+-                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
+-                return unsafe { hash64_large_avx512(data, seed) };
++            #[cfg(feature = "std")]
++            {
++                return dispatch64::hash(data, seed);
+             }
+-            if x86_feature_detected!("avx2") {
+-                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+-                return unsafe { hash64_large_avx2(data, seed) };
++            #[cfg(not(feature = "std"))]
++            {
++                if x86_feature_detected!("avx512f") {
++                    // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
++                    return unsafe { hash64_large_avx512(data, seed) };
++                }
++                if x86_feature_detected!("avx2") {
++                    // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
++                    return unsafe { hash64_large_avx2(data, seed) };
++                }
+             }
+         }
+         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+@@ -204,6 +271,7 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+                 return unsafe { hash64_large_neon(data, seed) };
+             }
+         }
++        #[allow(unreachable_code)]
+         hash64_large_generic(data, seed)
+     }
+ }
+@@ -215,13 +283,20 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
+     } else {
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         {
+-            if x86_feature_detected!("avx512f") {
+-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
+-                return unsafe { hash128_large_avx512(data, seed) };
++            #[cfg(feature = "std")]
++            {
++                return dispatch128::hash(data, seed);
+             }
+-            if x86_feature_detected!("avx2") {
+-                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+-                return unsafe { hash128_large_avx2(data, seed) };
++            #[cfg(not(feature = "std"))]
++            {
++                if x86_feature_detected!("avx512f") {
++                    // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
++                    return unsafe { hash128_large_avx512(data, seed) };
++                }
++                if x86_feature_detected!("avx2") {
++                    // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
++                    return unsafe { hash128_large_avx2(data, seed) };
++                }
+             }
+         }
+         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+@@ -231,6 +306,7 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
+                 return unsafe { hash128_large_neon(data, seed) };
+             }
+         }
++        #[allow(unreachable_code)]
+         hash128_large_generic(data, seed)
+     }
+ }

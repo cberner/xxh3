@@ -1,0 +1,20 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..b5f8c9c 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -755,6 +755,7 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
+ 
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ #[target_feature(enable = "neon")]
++#[inline(never)]
+ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
+     hash64_large_impl!(
+         data,
+@@ -970,6 +971,7 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
+ 
+ #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+ #[target_feature(enable = "neon")]
++#[inline(never)]
+ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
+     hash128_large_impl!(
+         data,

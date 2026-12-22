@@ -1,0 +1,102 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..8076c38 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -181,6 +181,49 @@ macro_rules! hash128_large_impl {
+     }};
+ }
+ 
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++const X86_GENERIC: u8 = 1;
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++const X86_AVX2: u8 = 2;
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++const X86_AVX512: u8 = 3;
++
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++fn detect_x86_backend() -> u8 {
++    if x86_feature_detected!("avx512f") {
++        return X86_AVX512;
++    }
++    if x86_feature_detected!("avx2") {
++        return X86_AVX2;
++    }
++    X86_GENERIC
++}
++
++// The fastest implementation the CPU supports. Caches the choice, so that a call tests one byte
++// rather than each feature in turn
++#[cfg(all(feature = "std", any(target_arch = "x86", target_arch = "x86_64")))]
++fn x86_backend() -> u8 {
++    use core::sync::atomic::{AtomicU8, Ordering};
++    static BACKEND: AtomicU8 = AtomicU8::new(0);
++
++    #[cold]
++    fn initialize() -> u8 {
++        let backend = detect_x86_backend();
++        BACKEND.store(backend, Ordering::Relaxed);
++        backend
++    }
++
++    match BACKEND.load(Ordering::Relaxed) {
++        0 => initialize(),
++        backend => backend,
++    }
++}
++
++#[cfg(all(not(feature = "std"), any(target_arch = "x86", target_arch = "x86_64")))]
++fn x86_backend() -> u8 {
++    detect_x86_backend()
++}
++
+ #[must_use]
+ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+     if data.len() <= 240 {
+@@ -188,13 +231,16 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+     } else {
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         {
+-            if x86_feature_detected!("avx512f") {
+-                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
+-                return unsafe { hash64_large_avx512(data, seed) };
+-            }
+-            if x86_feature_detected!("avx2") {
+-                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+-                return unsafe { hash64_large_avx2(data, seed) };
++            match x86_backend() {
++                X86_AVX512 => {
++                    // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
++                    return unsafe { hash64_large_avx512(data, seed) };
++                }
++                X86_AVX2 => {
++                    // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
++                    return unsafe { hash64_large_avx2(data, seed) };
++                }
++                _ => {}
+             }
+         }
+         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+@@ -215,13 +261,16 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
+     } else {
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         {
+-            if x86_feature_detected!("avx512f") {
+-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
+-                return unsafe { hash128_large_avx512(data, seed) };
+-            }
+-            if x86_feature_detected!("avx2") {
+-                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+-                return unsafe { hash128_large_avx2(data, seed) };
++            match x86_backend() {
++                X86_AVX512 => {
++                    // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
++                    return unsafe { hash128_large_avx512(data, seed) };
++                }
++                X86_AVX2 => {
++                    // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
++                    return unsafe { hash128_large_avx2(data, seed) };
++                }
++                _ => {}
+             }
+         }
+         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]

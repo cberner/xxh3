@@ -1,0 +1,419 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..e9c70ea 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -107,10 +107,11 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
+ }
+ 
+ macro_rules! accumulate_block {
+-    ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
++    ($acc:expr, $inputs:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
+         for (i, stripe) in $stripes.iter().enumerate() {
+             $accum_stripe(
+                 $acc,
++                $inputs,
+                 stripe,
+                 secret_window($secret, i * SECRET_CONSUME_RATE),
+             );
+@@ -118,11 +119,26 @@ macro_rules! accumulate_block {
+     }};
+ }
+ 
++fn add_swapped(
++    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &[u64; INIT_ACCUMULATORS.len()],
++) {
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (inputs, _) = inputs.as_chunks::<2>();
++    for (accumulator, input) in accumulators.iter_mut().zip(inputs) {
++        accumulator[0] = accumulator[0].wrapping_add(input[1]);
++        accumulator[1] = accumulator[1].wrapping_add(input[0]);
++    }
++}
++
+ macro_rules! hash_large_helper {
+     ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+         let data: &[u8] = $data;
+         let secret: &[u8] = $secret;
+         let mut accumulators = INIT_ACCUMULATORS;
++        // Each input lane is added to the accumulator next to its own. That's a sum, so instead of
++        // swapping the lanes of every stripe, add them up in place and swap once per block
++        let mut inputs = [0; INIT_ACCUMULATORS.len()];
+ 
+         let stripes_per_block = (secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
+         let block_len = STRIPE_LENGTH * stripes_per_block;
+@@ -133,16 +149,26 @@ macro_rules! hash_large_helper {
+         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
+         let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
+         for block in full_blocks.chunks_exact(stripes_per_block) {
+-            accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
++            accumulate_block!(&mut accumulators, &mut inputs, block, secret, $accum_stripe);
++            add_swapped(&mut accumulators, &inputs);
++            inputs = [0; INIT_ACCUMULATORS.len()];
+             $scramble(&mut accumulators, secret.last_chunk().unwrap());
+         }
+-        accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
++        accumulate_block!(
++            &mut accumulators,
++            &mut inputs,
++            last_block,
++            secret,
++            $accum_stripe
++        );
+ 
+         $accum_stripe(
+             &mut accumulators,
++            &mut inputs,
+             data.last_chunk().unwrap(),
+             secret_window(secret, secret.len() - STRIPE_LENGTH - 7),
+         );
++        add_swapped(&mut accumulators, &inputs);
+ 
+         accumulators
+     }};
+@@ -196,6 +222,10 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
+                 // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+                 return unsafe { hash64_large_avx2(data, seed) };
+             }
++            if x86_feature_detected!("sse2") {
++                // SAFETY: the CPU supports SSE2, the only feature hash64_large_sse2 enables
++                return unsafe { hash64_large_sse2(data, seed) };
++            }
+         }
+         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+         {
+@@ -223,6 +253,10 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
+                 // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+                 return unsafe { hash128_large_avx2(data, seed) };
+             }
++            if x86_feature_detected!("sse2") {
++                // SAFETY: the CPU supports SSE2, the only feature hash128_large_sse2 enables
++                return unsafe { hash128_large_sse2(data, seed) };
++            }
+         }
+         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+         {
+@@ -287,6 +321,34 @@ fn merge_accumulators(
+ // an unsafe block. Each one takes a reference to an array of exactly the size the intrinsic reads
+ // or writes, and the array type is aligned at least as much as the intrinsic requires
+ 
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn load_bytes_sse2(bytes: &[u8; 16]) -> __m128i {
++    // SAFETY: bytes is valid for a 16 byte read, and loadu has no alignment requirement
++    unsafe { _mm_loadu_si128(bytes.as_ptr().cast()) }
++}
++
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn store_bytes_sse2(bytes: &mut [u8; 16], value: __m128i) {
++    // SAFETY: bytes is valid for a 16 byte write, and storeu has no alignment requirement
++    unsafe { _mm_storeu_si128(bytes.as_mut_ptr().cast(), value) }
++}
++
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn load_u64s_sse2(values: &[u64; 2]) -> __m128i {
++    // SAFETY: values is valid for a 16 byte read, and loadu has no alignment requirement
++    unsafe { _mm_loadu_si128(values.as_ptr().cast()) }
++}
++
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn store_u64s_sse2(values: &mut [u64; 2], value: __m128i) {
++    // SAFETY: values is valid for a 16 byte write, and storeu has no alignment requirement
++    unsafe { _mm_storeu_si128(values.as_mut_ptr().cast(), value) }
++}
++
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ #[target_feature(enable = "avx2")]
+ fn load_bytes_avx2(bytes: &[u8; 32]) -> __m256i {
+@@ -364,6 +426,34 @@ fn store_u64s_neon(values: &mut [u64; 2], value: uint64x2_t) {
+     unsafe { vst1q_u64(values.as_mut_ptr(), value) }
+ }
+ 
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn scramble_accumulators_sse2(
++    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    secret: &[u8; STRIPE_LENGTH],
++) {
++    #[allow(clippy::cast_possible_truncation)]
++    let simd_prime = _mm_set1_epi32(PRIME32[0] as i32);
++
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (secret, _) = secret.as_chunks::<16>();
++    for (accumulator, secret) in accumulators.iter_mut().zip(secret) {
++        let a = load_u64s_sse2(accumulator);
++        let shifted = _mm_srli_epi64::<47>(a);
++        let b = _mm_xor_si128(a, shifted);
++
++        let s = load_bytes_sse2(secret);
++        let c = _mm_xor_si128(b, s);
++        let c_high = _mm_shuffle_epi32::<49>(c);
++
++        let low = _mm_mul_epu32(c, simd_prime);
++        let high = _mm_mul_epu32(c_high, simd_prime);
++        let high = _mm_slli_epi64::<32>(high);
++        let result = _mm_add_epi64(low, high);
++        store_u64s_sse2(accumulator, result);
++    }
++}
++
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ #[target_feature(enable = "avx2")]
+ fn scramble_accumulators_avx2(
+@@ -507,6 +597,29 @@ fn gen_secret_generic(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
+     secret
+ }
+ 
++#[allow(clippy::cast_possible_truncation)]
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn gen_secret_sse2(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
++    #[allow(clippy::cast_possible_wrap)]
++    let xxh_i64 = 0u64.wrapping_sub(seed) as i64;
++    #[allow(clippy::cast_possible_wrap)]
++    let seed = seed as i64;
++
++    let simd_seed = _mm_set_epi64x(xxh_i64, seed);
++
++    let mut output = [0u8; DEFAULT_SECRET.len()];
++    let (default_secret, _) = DEFAULT_SECRET.as_chunks::<16>();
++    let (output_chunks, _) = output.as_chunks_mut::<16>();
++    for (input, output) in default_secret.iter().zip(output_chunks) {
++        let s = load_bytes_sse2(input);
++        let x = _mm_add_epi64(s, simd_seed);
++        store_bytes_sse2(output, x);
++    }
++
++    output
++}
++
+ #[allow(clippy::cast_possible_truncation)]
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ #[target_feature(enable = "avx2")]
+@@ -557,27 +670,61 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
+ #[target_feature(enable = "neon")]
+ fn accumulate_stripe_neon(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+     let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (inputs, _) = inputs.as_chunks_mut::<2>();
+     let (data, _) = data.as_chunks::<16>();
+     let (secret, _) = secret.as_chunks::<16>();
+-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
++    for (((accumulator, input), data), secret) in
++        accumulators.iter_mut().zip(inputs).zip(data).zip(secret)
++    {
+         let x = load_bytes_neon(data);
+         let s = load_bytes_neon(secret);
+-        let x64 = vreinterpretq_u64_u8(x);
+-        let y = vextq_u64(x64, x64, 1);
+-
+-        let result = load_u64s_neon(accumulator);
+-        let result = vaddq_u64(result, y);
+ 
+         let z = vreinterpretq_u64_u8(veorq_u8(x, s));
+         let z_low = vmovn_u64(z);
+         let z_high = vshrn_n_u64(z, 32);
+ 
+-        let result = vmlal_u32(result, z_low, z_high);
++        let result = vmlal_u32(load_u64s_neon(accumulator), z_low, z_high);
+         store_u64s_neon(accumulator, result);
++
++        let result = vaddq_u64(load_u64s_neon(input), vreinterpretq_u64_u8(x));
++        store_u64s_neon(input, result);
++    }
++}
++
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn accumulate_stripe_sse2(
++    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
++    data: &[u8; STRIPE_LENGTH],
++    secret: &[u8; STRIPE_LENGTH],
++) {
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (inputs, _) = inputs.as_chunks_mut::<2>();
++    let (data, _) = data.as_chunks::<16>();
++    let (secret, _) = secret.as_chunks::<16>();
++    for (((accumulator, input), data), secret) in
++        accumulators.iter_mut().zip(inputs).zip(data).zip(secret)
++    {
++        let x = load_bytes_sse2(data);
++        let s = load_bytes_sse2(secret);
++
++        let z = _mm_xor_si128(x, s);
++        let z_low = _mm_shuffle_epi32::<49>(z);
++
++        let product = _mm_mul_epu32(z, z_low);
++
++        let result = load_u64s_sse2(accumulator);
++        let result = _mm_add_epi64(result, product);
++        store_u64s_sse2(accumulator, result);
++
++        let result = _mm_add_epi64(load_u64s_sse2(input), x);
++        store_u64s_sse2(input, result);
+     }
+ }
+ 
+@@ -585,13 +732,17 @@ fn accumulate_stripe_neon(
+ #[target_feature(enable = "avx2")]
+ fn accumulate_stripe_avx2(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+     let (accumulators, _) = accumulators.as_chunks_mut::<4>();
++    let (inputs, _) = inputs.as_chunks_mut::<4>();
+     let (data, _) = data.as_chunks::<32>();
+     let (secret, _) = secret.as_chunks::<32>();
+-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
++    for (((accumulator, input), data), secret) in
++        accumulators.iter_mut().zip(inputs).zip(data).zip(secret)
++    {
+         let x = load_bytes_avx2(data);
+         let s = load_bytes_avx2(secret);
+ 
+@@ -599,12 +750,13 @@ fn accumulate_stripe_avx2(
+         let z_low = _mm256_shuffle_epi32::<49>(z);
+ 
+         let product = _mm256_mul_epu32(z, z_low);
+-        let shuffled = _mm256_shuffle_epi32::<78>(x);
+ 
+         let result = load_u64s_avx2(accumulator);
+-        let result = _mm256_add_epi64(result, shuffled);
+         let result = _mm256_add_epi64(result, product);
+         store_u64s_avx2(accumulator, result);
++
++        let result = _mm256_add_epi64(load_u64s_avx2(input), x);
++        store_u64s_avx2(input, result);
+     }
+ }
+ 
+@@ -612,6 +764,7 @@ fn accumulate_stripe_avx2(
+ #[target_feature(enable = "avx512f")]
+ fn accumulate_stripe_avx512(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+@@ -622,23 +775,25 @@ fn accumulate_stripe_avx512(
+     let z_low = _mm512_shuffle_epi32::<49>(z);
+ 
+     let product = _mm512_mul_epu32(z, z_low);
+-    let shuffled = _mm512_shuffle_epi32::<78>(x);
+ 
+     let result = load_u64s_avx512(accumulators);
+-    let result = _mm512_add_epi64(result, shuffled);
+     let result = _mm512_add_epi64(result, product);
+     store_u64s_avx512(accumulators, result);
++
++    let result = _mm512_add_epi64(load_u64s_avx512(inputs), x);
++    store_u64s_avx512(inputs, result);
+ }
+ 
+ fn accumulate_stripe_generic(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+     for i in 0..accumulators.len() {
+         let x = get_u64(data, i);
+         let y = x ^ get_u64(secret, i);
+-        accumulators[i ^ 1] = accumulators[i ^ 1].wrapping_add(x);
++        inputs[i] = inputs[i].wrapping_add(x);
+         let z = (y & 0xFFFF_FFFF) * (y >> 32);
+         accumulators[i] = accumulators[i].wrapping_add(z);
+     }
+@@ -765,6 +920,18 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
+     )
+ }
+ 
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn hash64_large_sse2(data: &[u8], seed: u64) -> u64 {
++    hash64_large_impl!(
++        data,
++        seed,
++        gen_secret_sse2,
++        scramble_accumulators_sse2,
++        accumulate_stripe_sse2
++    )
++}
++
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ #[target_feature(enable = "avx2")]
+ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
+@@ -980,6 +1147,18 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
+     )
+ }
+ 
++#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++#[target_feature(enable = "sse2")]
++fn hash128_large_sse2(data: &[u8], seed: u64) -> u128 {
++    hash128_large_impl!(
++        data,
++        seed,
++        gen_secret_sse2,
++        scramble_accumulators_sse2,
++        accumulate_stripe_sse2
++    )
++}
++
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ #[target_feature(enable = "avx2")]
+ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
+@@ -1026,6 +1205,12 @@ pub mod bench {
+             hash128: hash128_large_generic,
+         },
+         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++        Backend {
++            name: "sse2",
++            hash64: hash64_large_sse2,
++            hash128: hash128_large_sse2,
++        },
++        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+         Backend {
+             name: "avx2",
+             hash64: hash64_large_avx2,
+diff --git a/src/xxh3/test.rs b/src/xxh3/test.rs
+index 3b8f521..361a42a 100644
+--- a/src/xxh3/test.rs
++++ b/src/xxh3/test.rs
+@@ -174,6 +174,15 @@ fn large_input_implementations() -> Vec<Implementation> {
+     ];
+     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+     {
++        if is_x86_feature_detected!("sse2") {
++            implementations.push(Implementation {
++                name: "sse2",
++                // SAFETY: the CPU supports SSE2
++                hash64: |data, seed| unsafe { hash64_large_sse2(data, seed) },
++                // SAFETY: the CPU supports SSE2
++                hash128: |data, seed| unsafe { hash128_large_sse2(data, seed) },
++            });
++        }
+         if is_x86_feature_detected!("avx2") {
+             implementations.push(Implementation {
+                 name: "avx2",
+@@ -354,6 +363,11 @@ fn unaligned_large_inputs() {
+ fn simd_secret_generation() {
+     for &seed in SEEDS {
+         let expected = gen_secret_generic(seed);
++        if is_x86_feature_detected!("sse2") {
++            // SAFETY: the CPU supports SSE2
++            let secret = unsafe { gen_secret_sse2(seed) };
++            assert_eq!(secret, expected, "sse2 seed={seed:#x}");
++        }
+         if is_x86_feature_detected!("avx2") {
+             // SAFETY: the CPU supports AVX2
+             let secret = unsafe { gen_secret_avx2(seed) };

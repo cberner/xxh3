@@ -1,0 +1,204 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..bbaff34 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -107,10 +107,11 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
+ }
+ 
+ macro_rules! accumulate_block {
+-    ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
++    ($acc:expr, $inputs:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
+         for (i, stripe) in $stripes.iter().enumerate() {
+             $accum_stripe(
+                 $acc,
++                $inputs,
+                 stripe,
+                 secret_window($secret, i * SECRET_CONSUME_RATE),
+             );
+@@ -118,11 +119,26 @@ macro_rules! accumulate_block {
+     }};
+ }
+ 
++fn add_swapped(
++    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &[u64; INIT_ACCUMULATORS.len()],
++) {
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (inputs, _) = inputs.as_chunks::<2>();
++    for (accumulator, input) in accumulators.iter_mut().zip(inputs) {
++        accumulator[0] = accumulator[0].wrapping_add(input[1]);
++        accumulator[1] = accumulator[1].wrapping_add(input[0]);
++    }
++}
++
+ macro_rules! hash_large_helper {
+     ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+         let data: &[u8] = $data;
+         let secret: &[u8] = $secret;
+         let mut accumulators = INIT_ACCUMULATORS;
++        // Each input lane is added to the accumulator next to its own. That's a sum, so instead of
++        // swapping the lanes of every stripe, add them up in place and swap once per block
++        let mut inputs = [0; INIT_ACCUMULATORS.len()];
+ 
+         let stripes_per_block = (secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
+         let block_len = STRIPE_LENGTH * stripes_per_block;
+@@ -133,16 +149,26 @@ macro_rules! hash_large_helper {
+         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
+         let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
+         for block in full_blocks.chunks_exact(stripes_per_block) {
+-            accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
++            accumulate_block!(&mut accumulators, &mut inputs, block, secret, $accum_stripe);
++            add_swapped(&mut accumulators, &inputs);
++            inputs = [0; INIT_ACCUMULATORS.len()];
+             $scramble(&mut accumulators, secret.last_chunk().unwrap());
+         }
+-        accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
++        accumulate_block!(
++            &mut accumulators,
++            &mut inputs,
++            last_block,
++            secret,
++            $accum_stripe
++        );
+ 
+         $accum_stripe(
+             &mut accumulators,
++            &mut inputs,
+             data.last_chunk().unwrap(),
+             secret_window(secret, secret.len() - STRIPE_LENGTH - 7),
+         );
++        add_swapped(&mut accumulators, &inputs);
+ 
+         accumulators
+     }};
+@@ -557,27 +583,43 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
+ #[target_feature(enable = "neon")]
+ fn accumulate_stripe_neon(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+     let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (inputs, _) = inputs.as_chunks_mut::<2>();
+     let (data, _) = data.as_chunks::<16>();
+     let (secret, _) = secret.as_chunks::<16>();
+-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
+-        let x = load_bytes_neon(data);
+-        let s = load_bytes_neon(secret);
+-        let x64 = vreinterpretq_u64_u8(x);
+-        let y = vextq_u64(x64, x64, 1);
+-
+-        let result = load_u64s_neon(accumulator);
+-        let result = vaddq_u64(result, y);
+-
+-        let z = vreinterpretq_u64_u8(veorq_u8(x, s));
+-        let z_low = vmovn_u64(z);
+-        let z_high = vshrn_n_u64(z, 32);
+-
+-        let result = vmlal_u32(result, z_low, z_high);
+-        store_u64s_neon(accumulator, result);
++    let (accumulators, _) = accumulators.as_chunks_mut::<2>();
++    let (inputs, _) = inputs.as_chunks_mut::<2>();
++    let (data, _) = data.as_chunks::<2>();
++    let (secret, _) = secret.as_chunks::<2>();
++    for (((accumulators, inputs), data), secret) in
++        accumulators.iter_mut().zip(inputs).zip(data).zip(secret)
++    {
++        let x0 = vreinterpretq_u64_u8(load_bytes_neon(&data[0]));
++        let x1 = vreinterpretq_u64_u8(load_bytes_neon(&data[1]));
++        let s0 = vreinterpretq_u64_u8(load_bytes_neon(&secret[0]));
++        let s1 = vreinterpretq_u64_u8(load_bytes_neon(&secret[1]));
++
++        // The low & high halves of all 4 lanes of the two vectors
++        let z0 = vreinterpretq_u32_u64(veorq_u64(x0, s0));
++        let z1 = vreinterpretq_u32_u64(veorq_u64(x1, s1));
++        let z_low = vuzp1q_u32(z0, z1);
++        let z_high = vuzp2q_u32(z0, z1);
++
++        let result0 = load_u64s_neon(&accumulators[0]);
++        let result1 = load_u64s_neon(&accumulators[1]);
++        let result0 = vmlal_u32(result0, vget_low_u32(z_low), vget_low_u32(z_high));
++        let result1 = vmlal_high_u32(result1, z_low, z_high);
++        store_u64s_neon(&mut accumulators[0], result0);
++        store_u64s_neon(&mut accumulators[1], result1);
++
++        let result0 = vaddq_u64(load_u64s_neon(&inputs[0]), x0);
++        let result1 = vaddq_u64(load_u64s_neon(&inputs[1]), x1);
++        store_u64s_neon(&mut inputs[0], result0);
++        store_u64s_neon(&mut inputs[1], result1);
+     }
+ }
+ 
+@@ -585,13 +627,17 @@ fn accumulate_stripe_neon(
+ #[target_feature(enable = "avx2")]
+ fn accumulate_stripe_avx2(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+     let (accumulators, _) = accumulators.as_chunks_mut::<4>();
++    let (inputs, _) = inputs.as_chunks_mut::<4>();
+     let (data, _) = data.as_chunks::<32>();
+     let (secret, _) = secret.as_chunks::<32>();
+-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
++    for (((accumulator, input), data), secret) in
++        accumulators.iter_mut().zip(inputs).zip(data).zip(secret)
++    {
+         let x = load_bytes_avx2(data);
+         let s = load_bytes_avx2(secret);
+ 
+@@ -599,12 +645,13 @@ fn accumulate_stripe_avx2(
+         let z_low = _mm256_shuffle_epi32::<49>(z);
+ 
+         let product = _mm256_mul_epu32(z, z_low);
+-        let shuffled = _mm256_shuffle_epi32::<78>(x);
+ 
+         let result = load_u64s_avx2(accumulator);
+-        let result = _mm256_add_epi64(result, shuffled);
+         let result = _mm256_add_epi64(result, product);
+         store_u64s_avx2(accumulator, result);
++
++        let result = _mm256_add_epi64(load_u64s_avx2(input), x);
++        store_u64s_avx2(input, result);
+     }
+ }
+ 
+@@ -612,6 +659,7 @@ fn accumulate_stripe_avx2(
+ #[target_feature(enable = "avx512f")]
+ fn accumulate_stripe_avx512(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+@@ -622,23 +670,25 @@ fn accumulate_stripe_avx512(
+     let z_low = _mm512_shuffle_epi32::<49>(z);
+ 
+     let product = _mm512_mul_epu32(z, z_low);
+-    let shuffled = _mm512_shuffle_epi32::<78>(x);
+ 
+     let result = load_u64s_avx512(accumulators);
+-    let result = _mm512_add_epi64(result, shuffled);
+     let result = _mm512_add_epi64(result, product);
+     store_u64s_avx512(accumulators, result);
++
++    let result = _mm512_add_epi64(load_u64s_avx512(inputs), x);
++    store_u64s_avx512(inputs, result);
+ }
+ 
+ fn accumulate_stripe_generic(
+     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
++    inputs: &mut [u64; INIT_ACCUMULATORS.len()],
+     data: &[u8; STRIPE_LENGTH],
+     secret: &[u8; STRIPE_LENGTH],
+ ) {
+     for i in 0..accumulators.len() {
+         let x = get_u64(data, i);
+         let y = x ^ get_u64(secret, i);
+-        accumulators[i ^ 1] = accumulators[i ^ 1].wrapping_add(x);
++        inputs[i] = inputs[i].wrapping_add(x);
+         let z = (y & 0xFFFF_FFFF) * (y >> 32);
+         accumulators[i] = accumulators[i].wrapping_add(z);
+     }

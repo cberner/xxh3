@@ -1,0 +1,40 @@
+diff --git a/src/xxh3.rs b/src/xxh3.rs
+index 266ba18..034e54a 100644
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -469,10 +469,33 @@ fn rrmxmx(mut x: u64, y: u64) -> u64 {
+     xorshift(x, 28)
+ }
+ 
+-fn mul128_and_xor(x: u64, y: u64) -> u64 {
++// The low & high halves of the 128-bit product
++#[cfg(not(target_pointer_width = "32"))]
++fn mul64_to_128(x: u64, y: u64) -> (u64, u64) {
+     let z = u128::from(x) * u128::from(y);
+     #[allow(clippy::cast_possible_truncation)]
+-    (z as u64 ^ (z >> 64) as u64)
++    (z as u64, (z >> 64) as u64)
++}
++
++// 32-bit targets multiply u128s with 10 32-bit multiplications, or by calling a library function
++// that also does the work for operands that don't fit in 64 bits. This needs 4
++#[cfg(target_pointer_width = "32")]
++fn mul64_to_128(x: u64, y: u64) -> (u64, u64) {
++    const MASK: u64 = 0xFFFF_FFFF;
++    let low_low = (x & MASK) * (y & MASK);
++    let high_low = (x >> 32) * (y & MASK);
++    let low_high = (x & MASK) * (y >> 32);
++    let high_high = (x >> 32) * (y >> 32);
++
++    // Neither sum can overflow
++    let cross = (low_low >> 32) + (high_low & MASK) + low_high;
++    let high = (high_low >> 32) + (cross >> 32) + high_high;
++    ((cross << 32) | (low_low & MASK), high)
++}
++
++fn mul128_and_xor(x: u64, y: u64) -> u64 {
++    let (low, high) = mul64_to_128(x, y);
++    low ^ high
+ }
+ 
+ fn mix16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
