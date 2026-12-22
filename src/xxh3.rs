@@ -504,6 +504,8 @@ fn scramble_accumulators_neon(
     secret: &[u8; STRIPE_LENGTH],
 ) {
     let prime = vdup_n_u32(PRIME32[0].try_into().unwrap());
+    // 0 in the low half of each 64-bit lane, and the prime in the high half
+    let prime_high = vreinterpretq_u32_u64(vdupq_n_u64(PRIME32[0] << 32));
 
     let (accumulators, _) = accumulators.as_chunks_mut::<2>();
     let (secret, _) = secret.as_chunks::<16>();
@@ -517,11 +519,10 @@ fn scramble_accumulators_neon(
         let s = load_bytes_neon(secret);
         let accum = veorq_u64(accum, s);
 
-        // mul with prime. Sadly there's no vmulq_u64
-        let accum_low = vmovn_u64(accum);
-        let accum_high = vshrn_n_u64(accum, 32);
-        let prod_high = vshlq_n_u64(vmull_u32(accum_high, prime), 32);
-        let accum = vmlal_u32(prod_high, accum_low, prime);
+        // mul with prime. Sadly there's no vmulq_u64. Only the low 32 bits of the product of the
+        // high half matter, so multiply it in place
+        let prod_high = vmulq_u32(vreinterpretq_u32_u64(accum), prime_high);
+        let accum = vmlal_u32(vreinterpretq_u64_u32(prod_high), vmovn_u64(accum), prime);
         store_u64s_neon(accumulator, accum);
     }
 }
