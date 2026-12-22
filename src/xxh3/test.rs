@@ -174,6 +174,15 @@ fn large_input_implementations() -> Vec<Implementation> {
     ];
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
+        if is_x86_feature_detected!("sse2") {
+            implementations.push(Implementation {
+                name: "sse2",
+                // SAFETY: the CPU supports SSE2
+                hash64: |data, seed| unsafe { hash64_large_sse2(data, seed) },
+                // SAFETY: the CPU supports SSE2
+                hash128: |data, seed| unsafe { hash128_large_sse2(data, seed) },
+            });
+        }
         if is_x86_feature_detected!("avx2") {
             implementations.push(Implementation {
                 name: "avx2",
@@ -354,6 +363,11 @@ fn unaligned_large_inputs() {
 fn simd_secret_generation() {
     for &seed in SEEDS {
         let expected = gen_secret_generic(seed);
+        if is_x86_feature_detected!("sse2") {
+            // SAFETY: the CPU supports SSE2
+            let secret = unsafe { gen_secret_sse2(seed) };
+            assert_eq!(secret, expected, "sse2 seed={seed:#x}");
+        }
         if is_x86_feature_detected!("avx2") {
             // SAFETY: the CPU supports AVX2
             let secret = unsafe { gen_secret_avx2(seed) };
