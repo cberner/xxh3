@@ -4,9 +4,9 @@ Compares versions of the crate ("variants") against each other in one process, t
 of a few cycles per call. x86_64 Linux only.
 
 ```
-./run.py build base=9a1ebc7,base2=9a1ebc7,idea=WORKTREE   # any git revisions that have the hooks
+./run.py build base=82193cb,base2=82193cb,idea=WORKTREE   # any git revisions that have the hooks
 ./run.py measure NAME len=241,1024 seed=0,1 align=0,1,8 mode=tput,serial backend=avx512,avx2
-./run.py analyze NAME
+./run.py analyze NAME --state quiet
 ./run.py count NAME len=241 && ./run.py sizes
 ```
 
@@ -25,6 +25,8 @@ How it deals with noise:
 * Each binary is launched several times. The unit of the statistics is the median of a launch. The
   confidence interval is from a bootstrap that resamples the layouts, and the launches within them
 * `base2` is a second copy of `base`. How far it is from 1 is the noise floor
+* `analyze --state quiet` only uses launches in which `base2` was within 10% of its fastest time. In
+  the others, something else was competing for the core, which changes the ratios too
 
 `mode` is `tput` for back to back calls, `serial` for calls separated by `lfence`, `mix` for random
 lengths (`len=241-1024`), and `icache` for evicting the L1i before each call. `fn=both` alternates
@@ -32,3 +34,6 @@ hash64 & hash128.
 
 `count` single steps through a call to count its instructions, which works for AVX-512 too, and
 checks the other backends with callgrind. It also counts the 64 byte lines of code executed.
+
+[RESULTS.md](RESULTS.md) has the results of the experiments in this branch. Each one is a commit,
+followed by its revert.
