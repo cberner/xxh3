@@ -71,8 +71,10 @@ macro_rules! aarch64_feature_detected {
 
 const STRIPE_LENGTH: usize = 64;
 const SECRET_CONSUME_RATE: usize = 8;
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 const STRIPES_PER_BLOCK: usize = (DEFAULT_SECRET.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
 // The offset in the secret of the window for the last stripe of the input
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 const LAST_WINDOW: usize = DEFAULT_SECRET.len() - STRIPE_LENGTH - 7;
 
 // How many blocks ahead of the one being hashed the SIMD backends prefetch. The hardware prefetchers

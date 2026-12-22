@@ -2,8 +2,9 @@
 """Summarises the output of the benchmark: time ratios with bootstrap confidence intervals.
 
 Each file is one process launch. For every cell and launch, a variant's ratio is its median time over
-the baseline's median time, both from the same interleaved rounds. The reported ratio is the geometric
-mean over launches, and its interval comes from a two level bootstrap: launches are resampled first
+the baseline's median time, both from the same interleaved rounds. The reported ratio is the median
+over launches, so that a few launches next to a busy neighbor on the same host don't matter. When
+cells are grouped, it's the geometric mean of theirs. The interval comes from a two level bootstrap: launches are resampled first
 and then rounds within each launch, so the interval covers the variation between launches and between
 builds as well as the timer noise."""
 
@@ -38,7 +39,7 @@ def load(paths, by_stack=False):
 
 def boot(args):
     """Bootstraps one cell. Returns, per variant, the log time of every launch, the log ratio to the
-    baseline of every launch, and the bootstrap samples of the mean log ratio"""
+    baseline of every launch, and the bootstrap samples of the median log ratio"""
     launches, b, n, seed = args
     rng = np.random.default_rng(seed)
     times = np.array([np.log(np.median(x, 1)) for x in launches])
@@ -51,7 +52,7 @@ def boot(args):
     # The same launches for all cells: what a launch has in common, like the code layout, doesn't average
     # out over cells
     pick = np.random.default_rng(0).integers(0, len(per), (n, len(per)))
-    samples = np.array(per)[pick, :, np.arange(n)[:, None]].mean(1).T
+    samples = np.median(np.array(per)[pick, :, np.arange(n)[:, None]], axis=1).T
     return times, times - times[:, [b]], samples
 
 
@@ -71,9 +72,9 @@ def summarise(cells, names, base="base", n=1000, group=None, seed=1):
         members = groups[g]
         launches = min(len(ratios) for _, ratios, _ in members)
         for i, name in enumerate(names):
-            ns = np.exp(np.mean([t[:, i].mean() for t, _, _ in members]))
-            base_ns = np.exp(np.mean([t[:, b].mean() for t, _, _ in members]))
-            ratio = np.exp(np.mean([r[:, i].mean() for _, r, _ in members]))
+            ns = np.exp(np.mean([np.median(t[:, i]) for t, _, _ in members]))
+            base_ns = np.exp(np.mean([np.median(t[:, b]) for t, _, _ in members]))
+            ratio = np.exp(np.mean([np.median(r[:, i]) for _, r, _ in members]))
             lo, hi = np.exp(np.percentile(np.mean([s[i] for _, _, s in members], 0), [2.5, 97.5]))
             per = np.exp(np.mean([r[:launches, i] for _, r, _ in members], 0))
             yield g, name, ns, base_ns, ratio, lo, hi, per
