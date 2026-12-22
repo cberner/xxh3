@@ -1005,23 +1005,43 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
 }
 
 // The private backends, so that a benchmark can compare all of them on one CPU. This isn't part of the
-// public API, and the pointers must only be called on a CPU which supports the backend's features
+// public API. The length check matches the public functions: the compiler uses it to remove bounds
+// checks from the backends, so that without it they'd compile to different code than users get
 #[cfg(feature = "__bench")]
-#[doc(hidden)]
-pub mod __bench {
-    pub type Hash64 = unsafe fn(&[u8], u64) -> u64;
-    pub type Hash128 = unsafe fn(&[u8], u64) -> u128;
-
-    pub const HASH64_GENERIC: Hash64 = super::hash64_large_generic;
-    pub const HASH128_GENERIC: Hash128 = super::hash128_large_generic;
+macro_rules! bench_entry_points {
+    ($($(#[$attribute:meta])* $name:ident: $backend:ident -> $output:ty;)*) => {
+        #[doc(hidden)]
+        #[allow(clippy::missing_safety_doc)]
+        // The generic backend is safe to call
+        #[allow(unused_unsafe)]
+        pub mod __bench {
+            $(
+                $(#[$attribute])*
+                #[must_use]
+                #[inline(never)]
+                pub unsafe fn $name(data: &[u8], seed: u64) -> $output {
+                    if data.len() <= 240 {
+                        return 0;
+                    }
+                    // SAFETY: the caller ensures that the CPU supports the backend's features
+                    unsafe { super::$backend(data, seed) }
+                }
+            )*
+        }
+    };
+}
+#[cfg(feature = "__bench")]
+bench_entry_points! {
+    hash64_generic: hash64_large_generic -> u64;
+    hash128_generic: hash128_large_generic -> u128;
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    pub const HASH64_AVX2: Hash64 = super::hash64_large_avx2;
+    hash64_avx2: hash64_large_avx2 -> u64;
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    pub const HASH128_AVX2: Hash128 = super::hash128_large_avx2;
+    hash128_avx2: hash128_large_avx2 -> u128;
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    pub const HASH64_AVX512: Hash64 = super::hash64_large_avx512;
+    hash64_avx512: hash64_large_avx512 -> u64;
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    pub const HASH128_AVX512: Hash128 = super::hash128_large_avx512;
+    hash128_avx512: hash128_large_avx512 -> u128;
 }
 
 #[cfg(test)]

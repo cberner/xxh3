@@ -61,8 +61,8 @@ def generate(out, variants, shift, cgu):
         b = f"xxh3_{name}::__bench"
         rows.append(
             f'    Variant {{ name: "{name}", '
-            f"h64: [{b}::HASH64_AVX512, {b}::HASH64_AVX2, {b}::HASH64_GENERIC], "
-            f"h128: [{b}::HASH128_AVX512, {b}::HASH128_AVX2, {b}::HASH128_GENERIC] }},\n"
+            f"h64: [{b}::hash64_avx512, {b}::hash64_avx2, {b}::hash64_generic], "
+            f"h128: [{b}::hash128_avx512, {b}::hash128_avx2, {b}::hash128_generic] }},\n"
         )
     write(
         out / "harness/Cargo.toml",
