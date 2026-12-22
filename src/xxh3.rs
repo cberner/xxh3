@@ -189,7 +189,13 @@ macro_rules! accumulate_by_block {
         if !blocks.is_empty() {
             $accumulate_blocks(&mut accumulators, blocks, secret);
         }
-        $accumulate_tail(&mut accumulators, tail, data.last_chunk().unwrap(), secret);
+        $accumulate_tail(
+            &mut accumulators,
+            tail,
+            data.last_chunk().unwrap(),
+            secret,
+            blocks.is_empty(),
+        );
 
         accumulators
     }};
@@ -683,6 +689,7 @@ fn accumulate_tail_avx2(
     stripes: &[[u8; STRIPE_LENGTH]],
     last: &[u8; STRIPE_LENGTH],
     secret: &[u8; DEFAULT_SECRET.len()],
+    first: bool,
 ) {
     let (accumulators, _) = accumulators.as_chunks_mut::<4>();
     let mut products = [
@@ -690,12 +697,32 @@ fn accumulate_tail_avx2(
         load_u64s_avx2(&accumulators[1]),
     ];
     let mut inputs = [_mm256_setzero_si256(); 2];
-    for (stripe, window) in stripes.iter().zip(secret_windows(secret)) {
-        let (stripe, _) = stripe.as_chunks::<32>();
-        let (window, _) = window.as_chunks::<32>();
-        for i in 0..2 {
-            (products[i], inputs[i]) =
-                accumulate_avx2(products[i], inputs[i], &stripe[i], &window[i]);
+    if first {
+        // The secret was stored just before, and loading a window that overlaps two of those stores
+        // would have to wait until both are in the cache. Add the seed to the default secret instead
+        #[allow(clippy::cast_possible_wrap)]
+        let seed = get_u64(secret, 0).wrapping_sub(get_u64(&DEFAULT_SECRET, 0)) as i64;
+        let mut seeds = _mm256_set_epi64x(seed.wrapping_neg(), seed, seed.wrapping_neg(), seed);
+        for (stripe, window) in stripes.iter().zip(secret_windows(&DEFAULT_SECRET)) {
+            let (stripe, _) = stripe.as_chunks::<32>();
+            let (window, _) = window.as_chunks::<32>();
+            for i in 0..2 {
+                let x = load_bytes_avx2(&stripe[i]);
+                let z = _mm256_xor_si256(x, _mm256_add_epi64(load_bytes_avx2(&window[i]), seeds));
+                let z_high = _mm256_shuffle_epi32::<49>(z);
+                products[i] = _mm256_add_epi64(products[i], _mm256_mul_epu32(z, z_high));
+                inputs[i] = _mm256_add_epi64(inputs[i], x);
+            }
+            seeds = _mm256_shuffle_epi32::<78>(seeds);
+        }
+    } else {
+        for (stripe, window) in stripes.iter().zip(secret_windows(secret)) {
+            let (stripe, _) = stripe.as_chunks::<32>();
+            let (window, _) = window.as_chunks::<32>();
+            for i in 0..2 {
+                (products[i], inputs[i]) =
+                    accumulate_avx2(products[i], inputs[i], &stripe[i], &window[i]);
+            }
         }
     }
 
@@ -815,6 +842,7 @@ fn accumulate_tail_avx512(
     stripes: &[[u8; STRIPE_LENGTH]],
     last: &[u8; STRIPE_LENGTH],
     secret: &[u8; DEFAULT_SECRET.len()],
+    _first: bool,
 ) {
     let mut products = load_u64s_avx512(accumulators);
     let mut inputs = _mm512_setzero_si512();
