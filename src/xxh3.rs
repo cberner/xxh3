@@ -88,12 +88,6 @@ const DEFAULT_SECRET: [u8; 192] = [
     0x45, 0xcb, 0x3a, 0x8f, 0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
 ];
 
-#[repr(align(64))]
-struct Aligned([u8; DEFAULT_SECRET.len()]);
-// The large functions load all of the secret, which is faster if it's not split across more cache
-// lines than necessary
-static ALIGNED_DEFAULT_SECRET: Aligned = Aligned(DEFAULT_SECRET);
-
 const PRIME32: [u64; 3] = [0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D];
 const PRIME64: [u64; 5] = [
     0x9E3779B185EBCA87,
@@ -156,15 +150,8 @@ macro_rules! hash_large_helper {
 
 macro_rules! hash64_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let generated;
-        // Adding a seed of 0 to the default secret doesn't change it
-        let secret = if $seed == 0 {
-            &ALIGNED_DEFAULT_SECRET.0
-        } else {
-            generated = $generate($seed);
-            &generated
-        };
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -176,15 +163,8 @@ macro_rules! hash64_large_impl {
 
 macro_rules! hash128_large_impl {
     ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
-        let generated;
-        // Adding a seed of 0 to the default secret doesn't change it
-        let secret = if $seed == 0 {
-            &ALIGNED_DEFAULT_SECRET.0
-        } else {
-            generated = $generate($seed);
-            &generated
-        };
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let secret = $generate($seed);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
