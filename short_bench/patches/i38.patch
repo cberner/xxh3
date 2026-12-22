@@ -1,0 +1,44 @@
+--- a/src/xxh3.rs
++++ b/src/xxh3.rs
+@@ -689,14 +689,14 @@
+ }
+ 
+ fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
+-    if data.is_empty() {
++    if data.len() > 8 {
++        hash64_9to16(data, secret, seed)
++    } else if data.len() >= 4 {
++        hash64_4to8(data, secret, seed)
++    } else if data.is_empty() {
+         hash64_0(secret, seed)
+-    } else if data.len() < 4 {
++    } else {
+         hash64_1to3(data, secret, seed)
+-    } else if data.len() <= 8 {
+-        hash64_4to8(data, secret, seed)
+-    } else {
+-        hash64_9to16(data, secret, seed)
+     }
+ }
+ 
+@@ -869,14 +869,14 @@
+ }
+ 
+ fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
+-    if data.is_empty() {
++    if data.len() > 8 {
++        hash128_9to16(data, secret, seed)
++    } else if data.len() >= 4 {
++        hash128_4to8(data, secret, seed)
++    } else if data.is_empty() {
+         hash128_0(secret, seed)
+-    } else if data.len() < 4 {
++    } else {
+         hash128_1to3(data, secret, seed)
+-    } else if data.len() <= 8 {
+-        hash128_4to8(data, secret, seed)
+-    } else {
+-        hash128_9to16(data, secret, seed)
+     }
+ }
+ 
