@@ -109,7 +109,7 @@ fn secret_window(secret: &[u8], offset: usize) -> &[u8; STRIPE_LENGTH] {
 macro_rules! accumulate_block {
     ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {{
         for (i, stripe) in $stripes.iter().enumerate() {
-            $acc = $accum_stripe(
+            $accum_stripe(
                 $acc,
                 stripe,
                 secret_window($secret, i * SECRET_CONSUME_RATE),
@@ -119,10 +119,10 @@ macro_rules! accumulate_block {
 }
 
 macro_rules! hash_large_helper {
-    ($data:expr, $secret:expr, $load:expr, $store:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
         let data: &[u8] = $data;
         let secret: &[u8] = $secret;
-        let mut accumulators = $load(&INIT_ACCUMULATORS);
+        let mut accumulators = INIT_ACCUMULATORS;
 
         let stripes_per_block = (secret.len() - STRIPE_LENGTH) / SECRET_CONSUME_RATE;
         let block_len = STRIPE_LENGTH * stripes_per_block;
@@ -133,26 +133,25 @@ macro_rules! hash_large_helper {
         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
         let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
         for block in full_blocks.chunks_exact(stripes_per_block) {
-            accumulate_block!(accumulators, block, secret, $accum_stripe);
-            accumulators = $scramble(accumulators, secret.last_chunk().unwrap());
+            accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
+            $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
-        accumulate_block!(accumulators, last_block, secret, $accum_stripe);
+        accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
 
-        accumulators = $accum_stripe(
-            accumulators,
+        $accum_stripe(
+            &mut accumulators,
             data.last_chunk().unwrap(),
             secret_window(secret, secret.len() - STRIPE_LENGTH - 7),
         );
 
-        $store(accumulators)
+        accumulators
     }};
 }
 
 macro_rules! hash64_large_impl {
-    ($data:expr, $seed:expr, $generate:expr, $load:expr, $store:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
-        let accumulators =
-            hash_large_helper!($data, &secret, $load, $store, $scramble, $accum_stripe);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         merge_accumulators(
             accumulators,
@@ -163,10 +162,9 @@ macro_rules! hash64_large_impl {
 }
 
 macro_rules! hash128_large_impl {
-    ($data:expr, $seed:expr, $generate:expr, $load:expr, $store:expr, $scramble:expr, $accum_stripe:expr) => {{
+    ($data:expr, $seed:expr, $generate:expr, $scramble:expr, $accum_stripe:expr) => {{
         let secret = $generate($seed);
-        let accumulators =
-            hash_large_helper!($data, &secret, $load, $store, $scramble, $accum_stripe);
+        let accumulators = hash_large_helper!($data, &secret, $scramble, $accum_stripe);
 
         let low = merge_accumulators(
             accumulators,
@@ -368,41 +366,17 @@ fn store_u64s_neon(values: &mut [u64; 2], value: uint64x2_t) {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-fn load_accumulators_avx2(accumulators: &[u64; INIT_ACCUMULATORS.len()]) -> [__m256i; 2] {
-    let (halves, _) = accumulators.as_chunks::<4>();
-    [load_u64s_avx2(&halves[0]), load_u64s_avx2(&halves[1])]
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-fn store_accumulators_avx2(values: [__m256i; 2]) -> [u64; INIT_ACCUMULATORS.len()] {
-    let mut accumulators = [0; INIT_ACCUMULATORS.len()];
-    let (halves, _) = accumulators.as_chunks_mut::<4>();
-    store_u64s_avx2(&mut halves[0], values[0]);
-    store_u64s_avx2(&mut halves[1], values[1]);
-    accumulators
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-fn store_accumulators_avx512(value: __m512i) -> [u64; INIT_ACCUMULATORS.len()] {
-    let mut accumulators = [0; INIT_ACCUMULATORS.len()];
-    store_u64s_avx512(&mut accumulators, value);
-    accumulators
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
 fn scramble_accumulators_avx2(
-    mut accumulators: [__m256i; 2],
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
-) -> [__m256i; 2] {
+) {
     #[allow(clippy::cast_possible_truncation)]
     let simd_prime = _mm256_set1_epi32(PRIME32[0] as i32);
 
+    let (accumulators, _) = accumulators.as_chunks_mut::<4>();
     let (secret, _) = secret.as_chunks::<32>();
     for (accumulator, secret) in accumulators.iter_mut().zip(secret) {
-        let a = *accumulator;
+        let a = load_u64s_avx2(accumulator);
         let shifted = _mm256_srli_epi64::<47>(a);
         let b = _mm256_xor_si256(a, shifted);
 
@@ -413,18 +387,21 @@ fn scramble_accumulators_avx2(
         let low = _mm256_mul_epu32(c, simd_prime);
         let high = _mm256_mul_epu32(c_high, simd_prime);
         let high = _mm256_slli_epi64::<32>(high);
-        *accumulator = _mm256_add_epi64(low, high);
+        let result = _mm256_add_epi64(low, high);
+        store_u64s_avx2(accumulator, result);
     }
-    accumulators
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
-fn scramble_accumulators_avx512(accumulators: __m512i, secret: &[u8; STRIPE_LENGTH]) -> __m512i {
+fn scramble_accumulators_avx512(
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+    secret: &[u8; STRIPE_LENGTH],
+) {
     #[allow(clippy::cast_possible_truncation)]
     let simd_prime = _mm512_set1_epi32(PRIME32[0] as i32);
 
-    let a = accumulators;
+    let a = load_u64s_avx512(accumulators);
     let shifted = _mm512_srli_epi64::<47>(a);
     let b = _mm512_xor_si512(a, shifted);
 
@@ -435,7 +412,8 @@ fn scramble_accumulators_avx512(accumulators: __m512i, secret: &[u8; STRIPE_LENG
     let low = _mm512_mul_epu32(c, simd_prime);
     let high = _mm512_mul_epu32(c_high, simd_prime);
     let high = _mm512_slli_epi64::<32>(high);
-    _mm512_add_epi64(low, high)
+    let result = _mm512_add_epi64(low, high);
+    store_u64s_avx512(accumulators, result);
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -468,16 +446,15 @@ fn scramble_accumulators_neon(
 }
 
 fn scramble_accumulators_generic(
-    mut accumulators: [u64; INIT_ACCUMULATORS.len()],
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     secret: &[u8; STRIPE_LENGTH],
-) -> [u64; INIT_ACCUMULATORS.len()] {
+) {
     for (i, x) in accumulators.iter_mut().enumerate() {
         let s = get_u64(secret, i);
         *x = xorshift(*x, 47);
         *x ^= s;
         *x = x.wrapping_mul(PRIME32[0]);
     }
-    accumulators
 }
 
 fn xorshift(x: u64, shift: u64) -> u64 {
@@ -607,10 +584,11 @@ fn accumulate_stripe_neon(
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 fn accumulate_stripe_avx2(
-    mut accumulators: [__m256i; 2],
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
     secret: &[u8; STRIPE_LENGTH],
-) -> [__m256i; 2] {
+) {
+    let (accumulators, _) = accumulators.as_chunks_mut::<4>();
     let (data, _) = data.as_chunks::<32>();
     let (secret, _) = secret.as_chunks::<32>();
     for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
@@ -623,19 +601,20 @@ fn accumulate_stripe_avx2(
         let product = _mm256_mul_epu32(z, z_low);
         let shuffled = _mm256_shuffle_epi32::<78>(x);
 
-        let result = _mm256_add_epi64(*accumulator, shuffled);
-        *accumulator = _mm256_add_epi64(result, product);
+        let result = load_u64s_avx2(accumulator);
+        let result = _mm256_add_epi64(result, shuffled);
+        let result = _mm256_add_epi64(result, product);
+        store_u64s_avx2(accumulator, result);
     }
-    accumulators
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn accumulate_stripe_avx512(
-    accumulators: __m512i,
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
     secret: &[u8; STRIPE_LENGTH],
-) -> __m512i {
+) {
     let x = load_bytes_avx512(data);
     let s = load_bytes_avx512(secret);
 
@@ -645,15 +624,17 @@ fn accumulate_stripe_avx512(
     let product = _mm512_mul_epu32(z, z_low);
     let shuffled = _mm512_shuffle_epi32::<78>(x);
 
-    let result = _mm512_add_epi64(accumulators, shuffled);
-    _mm512_add_epi64(result, product)
+    let result = load_u64s_avx512(accumulators);
+    let result = _mm512_add_epi64(result, shuffled);
+    let result = _mm512_add_epi64(result, product);
+    store_u64s_avx512(accumulators, result);
 }
 
 fn accumulate_stripe_generic(
-    mut accumulators: [u64; INIT_ACCUMULATORS.len()],
+    accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
     secret: &[u8; STRIPE_LENGTH],
-) -> [u64; INIT_ACCUMULATORS.len()] {
+) {
     for i in 0..accumulators.len() {
         let x = get_u64(data, i);
         let y = x ^ get_u64(secret, i);
@@ -661,7 +642,6 @@ fn accumulate_stripe_generic(
         let z = (y & 0xFFFF_FFFF) * (y >> 32);
         accumulators[i] = accumulators[i].wrapping_add(z);
     }
-    accumulators
 }
 
 fn hash64_0(secret: &[u8], seed: u64) -> u64 {
@@ -768,8 +748,6 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
         data,
         seed,
         gen_secret_generic,
-        |x: &[u64; 8]| *x,
-        |x| x,
         scramble_accumulators_generic,
         accumulate_stripe_generic
     )
@@ -782,16 +760,8 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
         data,
         seed,
         gen_secret_generic,
-        |x: &[u64; 8]| *x,
-        |x| x,
-        |mut accumulators, secret| {
-            scramble_accumulators_neon(&mut accumulators, secret);
-            accumulators
-        },
-        |mut accumulators, data, secret| {
-            accumulate_stripe_neon(&mut accumulators, data, secret);
-            accumulators
-        }
+        scramble_accumulators_neon,
+        accumulate_stripe_neon
     )
 }
 
@@ -802,8 +772,6 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
         data,
         seed,
         gen_secret_avx2,
-        load_accumulators_avx2,
-        store_accumulators_avx2,
         scramble_accumulators_avx2,
         accumulate_stripe_avx2
     )
@@ -816,8 +784,6 @@ fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
         data,
         seed,
         gen_secret_avx512,
-        load_u64s_avx512,
-        store_accumulators_avx512,
         scramble_accumulators_avx512,
         accumulate_stripe_avx512
     )
@@ -997,8 +963,6 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
         data,
         seed,
         gen_secret_generic,
-        |x: &[u64; 8]| *x,
-        |x| x,
         scramble_accumulators_generic,
         accumulate_stripe_generic
     )
@@ -1011,16 +975,8 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
         data,
         seed,
         gen_secret_generic,
-        |x: &[u64; 8]| *x,
-        |x| x,
-        |mut accumulators, secret| {
-            scramble_accumulators_neon(&mut accumulators, secret);
-            accumulators
-        },
-        |mut accumulators, data, secret| {
-            accumulate_stripe_neon(&mut accumulators, data, secret);
-            accumulators
-        }
+        scramble_accumulators_neon,
+        accumulate_stripe_neon
     )
 }
 
@@ -1031,8 +987,6 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
         data,
         seed,
         gen_secret_avx2,
-        load_accumulators_avx2,
-        store_accumulators_avx2,
         scramble_accumulators_avx2,
         accumulate_stripe_avx2
     )
@@ -1045,8 +999,6 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
         data,
         seed,
         gen_secret_avx512,
-        load_u64s_avx512,
-        store_accumulators_avx512,
         scramble_accumulators_avx512,
         accumulate_stripe_avx512
     )
