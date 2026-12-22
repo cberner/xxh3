@@ -921,7 +921,8 @@ hash64_with_seed, and with it most of the stack frame.
 * Layout: a single build of the final code can be faster or slower than these averages by several percent for lengths up to 32, as can the baseline
 * 9-16 bytes with hash64 vary most between the versions here, from 0.68x to 0.78x in the final structure. That's decided by whether LLVM lets this path share its
   last instructions with another one, which takes a jump. No version controls that reliably
-* 241 bytes, as a control for large inputs, take 1.006x (hash64) and 1.012x (hash128) the time, for one more call
+* What gets slower in the final code, of all lengths and modes with a hidden length: hash128's latency for 17 bytes (1.019x), its seed latency for 1-3 bytes (1.013x), and
+  for 241 bytes, the control for large inputs, hash64 1.006x, hash128 1.012x and its latency 1.029x. Large inputs have one more call now
 * Criterion as a second opinion: `cargo bench` for 3, 8, 16, 128 and 240 bytes agrees on the direction for all of them but hash128 of 128 bytes, where there's nearly no
   difference. But the same binary of the baseline differed by up to 34% between two runs, so I don't quote ratios from it
 * Not measured: hardware counters (not available), so the explanations with mispredictions and ports are inferred from the code, and the counts from callgrind, which doesn't
