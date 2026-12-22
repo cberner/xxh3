@@ -5,7 +5,7 @@
 use super::*;
 // The tests detect CPU features at runtime with or without the std feature, so that they test
 // every implementation the CPU can run
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 use std::arch::is_aarch64_feature_detected;
 
 #[cfg(not(miri))]
@@ -208,7 +208,7 @@ fn large_input_implementations() -> Vec<Implementation> {
         hash64: hash64_large_wasm,
         hash128: hash128_large_wasm,
     });
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(target_arch = "aarch64")]
     {
         if is_aarch64_feature_detected!("neon") {
             implementations.push(Implementation {

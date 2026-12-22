@@ -30,9 +30,7 @@
 
 use core::mem::size_of;
 
-// The NEON code loads bytes into its 64-bit lanes in the target's byte order, which is the
-// little-endian order xxh3 is defined in only on a little-endian target
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::*;
 // WebAssembly has no feature detection: a module that contains SIMD instructions doesn't load where
 // they aren't supported. So this depends only on what the target enables at compile time
@@ -59,7 +57,7 @@ macro_rules! x86_feature_detected {
     }};
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 macro_rules! aarch64_feature_detected {
     ($feature:tt) => {{
         #[cfg(feature = "std")]
@@ -211,7 +209,7 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
                 return unsafe { hash64_large_sse2(data, seed) };
             }
         }
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(target_arch = "aarch64")]
         {
             if aarch64_feature_detected!("neon") {
                 // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
@@ -245,7 +243,7 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
                 return unsafe { hash128_large_sse2(data, seed) };
             }
         }
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(target_arch = "aarch64")]
         {
             if aarch64_feature_detected!("neon") {
                 // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
@@ -395,21 +393,24 @@ fn store_u64s_avx512(values: &mut [u64; 8], value: __m512i) {
     unsafe { _mm512_storeu_si512(values.as_mut_ptr().cast(), value) }
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
-fn load_bytes_neon(bytes: &[u8; 16]) -> uint8x16_t {
-    // SAFETY: bytes is valid for a 16 byte read, and vld1q_u8 needs only u8 alignment
-    unsafe { vld1q_u8(bytes.as_ptr()) }
+fn load_bytes_neon(bytes: &[u8; 16]) -> uint64x2_t {
+    // Convert each lane from little-endian here, rather than load bytes and reinterpret them: how
+    // the lanes of vectors with different widths correspond on a big-endian target depends on the
+    // version of Rust. This compiles to a load, followed by a byte reversal only on big-endian
+    let (words, _) = bytes.as_chunks::<8>();
+    load_u64s_neon(&[u64::from_le_bytes(words[0]), u64::from_le_bytes(words[1])])
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 fn load_u64s_neon(values: &[u64; 2]) -> uint64x2_t {
     // SAFETY: values is valid for a 16 byte read, and is u64 aligned as vld1q_u64 requires
     unsafe { vld1q_u64(values.as_ptr()) }
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 fn store_u64s_neon(values: &mut [u64; 2], value: uint64x2_t) {
     // SAFETY: values is valid for a 16 byte write, and is u64 aligned as vst1q_u64 requires
@@ -496,7 +497,7 @@ fn scramble_accumulators_avx512(
     store_u64s_avx512(accumulators, result);
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 fn scramble_accumulators_neon(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
@@ -514,7 +515,7 @@ fn scramble_accumulators_neon(
 
         // xor with secret
         let s = load_bytes_neon(secret);
-        let accum = veorq_u64(accum, vreinterpretq_u64_u8(s));
+        let accum = veorq_u64(accum, s);
 
         // mul with prime. Sadly there's no vmulq_u64
         let accum_low = vmovn_u64(accum);
@@ -800,7 +801,7 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
     output
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 fn accumulate_stripe_neon(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
@@ -813,13 +814,12 @@ fn accumulate_stripe_neon(
     for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
         let x = load_bytes_neon(data);
         let s = load_bytes_neon(secret);
-        let x64 = vreinterpretq_u64_u8(x);
-        let y = vextq_u64(x64, x64, 1);
+        let y = vextq_u64(x, x, 1);
 
         let result = load_u64s_neon(accumulator);
         let result = vaddq_u64(result, y);
 
-        let z = vreinterpretq_u64_u8(veorq_u8(x, s));
+        let z = veorq_u64(x, s);
         let z_low = vmovn_u64(z);
         let z_high = vshrn_n_u64(z, 32);
 
@@ -1065,11 +1065,7 @@ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
 // Not inlined into the public function, as then every call would set up the stack frame this needs, and
 // spill the arguments, even for short inputs
 #[cfg_attr(
-    any(
-        target_arch = "x86",
-        target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
-    ),
+    any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"),
     cold
 )]
 #[inline(never)]
@@ -1083,7 +1079,7 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
     )
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
@@ -1303,11 +1299,7 @@ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
 }
 
 #[cfg_attr(
-    any(
-        target_arch = "x86",
-        target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
-    ),
+    any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"),
     cold
 )]
 #[inline(never)]
@@ -1321,7 +1313,7 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
     )
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
@@ -1416,7 +1408,7 @@ pub mod bench {
             hash64: hash64_large_avx512,
             hash128: hash128_large_avx512,
         },
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(target_arch = "aarch64")]
         Backend {
             name: "neon",
             hash64: hash64_large_neon,
