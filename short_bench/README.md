@@ -1,5 +1,7 @@
 # Benchmark of short inputs
 
+The results for the ideas in patches/ are in REPORT.md.
+
 Compares versions of this crate for inputs of 0-240 bytes. The calls take 1-20 ns, so where the
 linker puts the code matters as much as most optimizations do. To see through that:
 
