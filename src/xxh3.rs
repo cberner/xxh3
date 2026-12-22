@@ -727,6 +727,39 @@ fn scramble_avx512(a: __m512i, secret: __m512i) -> __m512i {
     _mm512_add_epi64(low, _mm512_slli_epi64::<32>(high))
 }
 
+// The windows of the secret for all stripes of a block, made from the secret's three registers. The
+// secret was stored just before, and loading a window that overlaps two of those stores would have to
+// wait until both are in the cache
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+fn secret_windows_avx512(
+    secret: &[u8; DEFAULT_SECRET.len()],
+) -> ([__m512i; STRIPES_PER_BLOCK], __m512i) {
+    let (secret, _) = secret.as_chunks::<64>();
+    let a = load_bytes_avx512(&secret[0]);
+    let b = load_bytes_avx512(&secret[1]);
+    let c = load_bytes_avx512(&secret[2]);
+    let windows = [
+        a,
+        _mm512_alignr_epi64::<1>(b, a),
+        _mm512_alignr_epi64::<2>(b, a),
+        _mm512_alignr_epi64::<3>(b, a),
+        _mm512_alignr_epi64::<4>(b, a),
+        _mm512_alignr_epi64::<5>(b, a),
+        _mm512_alignr_epi64::<6>(b, a),
+        _mm512_alignr_epi64::<7>(b, a),
+        b,
+        _mm512_alignr_epi64::<1>(c, b),
+        _mm512_alignr_epi64::<2>(c, b),
+        _mm512_alignr_epi64::<3>(c, b),
+        _mm512_alignr_epi64::<4>(c, b),
+        _mm512_alignr_epi64::<5>(c, b),
+        _mm512_alignr_epi64::<6>(c, b),
+        _mm512_alignr_epi64::<7>(c, b),
+    ];
+    (windows, c)
+}
+
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn accumulate_blocks_avx512(
@@ -735,16 +768,15 @@ fn accumulate_blocks_avx512(
     secret: &[u8; DEFAULT_SECRET.len()],
 ) {
     let mut products = load_u64s_avx512(accumulators);
-    let scramble_secret = load_bytes_avx512(secret.last_chunk().unwrap());
+    let (windows, scramble_secret) = secret_windows_avx512(secret);
 
     for block in blocks {
         let mut inputs = _mm512_setzero_si512();
-        // Unrolled by hand, so that it doesn't depend on the compiler's heuristics
+        // Unrolled by hand, so that the windows stay in registers
         macro_rules! accumulate_stripes {
             ($($i:literal)*) => {$(
-                let window = load_bytes_avx512(secret_window(secret, $i * SECRET_CONSUME_RATE));
                 (products, inputs) =
-                    accumulate_avx512(products, inputs, &block[$i], window);
+                    accumulate_avx512(products, inputs, &block[$i], windows[$i]);
             )*};
         }
         accumulate_stripes!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
@@ -764,10 +796,24 @@ fn accumulate_tail_avx512(
 ) {
     let mut products = load_u64s_avx512(accumulators);
     let mut inputs = _mm512_setzero_si512();
-    for (stripe, window) in stripes.iter().zip(secret_windows(secret)) {
-        (products, inputs) = accumulate_avx512(products, inputs, stripe, load_bytes_avx512(window));
+    let (windows, scramble_secret) = secret_windows_avx512(secret);
+    macro_rules! accumulate_stripes {
+        ($($i:literal)*) => {
+            'stripes: {$(
+                let Some(stripe) = stripes.get($i) else {
+                    break 'stripes;
+                };
+                (products, inputs) = accumulate_avx512(products, inputs, stripe, windows[$i]);
+            )*}
+        };
     }
-    let window = load_bytes_avx512(secret_window(secret, LAST_WINDOW));
+    accumulate_stripes!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14);
+    // The window for the last stripe, at LAST_WINDOW, is the bytes from the second one of the last
+    // window for the other stripes to the first one of the secret's last register
+    let window = _mm512_or_si512(
+        _mm512_srli_epi64::<8>(windows[STRIPES_PER_BLOCK - 1]),
+        _mm512_slli_epi64::<56>(scramble_secret),
+    );
     (products, inputs) = accumulate_avx512(products, inputs, last, window);
     store_u64s_avx512(accumulators, finish_sums_avx512(products, inputs));
 }
