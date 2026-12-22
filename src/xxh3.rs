@@ -183,56 +183,90 @@ macro_rules! hash128_large_impl {
 
 #[must_use]
 pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
-    if data.len() <= 240 {
-        hash64_0to240(data, &DEFAULT_SECRET, seed)
+    if data.len() <= 16 {
+        hash64_0to16(data, &DEFAULT_SECRET, seed)
+    } else if data.len() <= 128 {
+        hash64_17to128(data, &DEFAULT_SECRET, seed)
     } else {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
-                return unsafe { hash64_large_avx512(data, seed) };
-            }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
-                return unsafe { hash64_large_avx2(data, seed) };
-            }
-        }
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-        {
-            if aarch64_feature_detected!("neon") {
-                // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
-                return unsafe { hash64_large_neon(data, seed) };
-            }
-        }
-        hash64_large_generic(data, seed)
+        hash64_over128(data, seed)
     }
 }
 
 #[must_use]
 pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
-    if data.len() <= 240 {
-        hash128_0to240(data, &DEFAULT_SECRET, seed)
+    if data.len() <= 16 {
+        hash128_0to16(data, &DEFAULT_SECRET, seed)
+    } else if data.len() <= 128 {
+        hash128_17to128(data, &DEFAULT_SECRET, seed)
     } else {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
-                return unsafe { hash128_large_avx512(data, seed) };
-            }
-            if x86_feature_detected!("avx2") {
-                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
-                return unsafe { hash128_large_avx2(data, seed) };
-            }
-        }
-        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-        {
-            if aarch64_feature_detected!("neon") {
-                // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
-                return unsafe { hash128_large_neon(data, seed) };
-            }
-        }
-        hash128_large_generic(data, seed)
+        hash128_over128(data, seed)
     }
+}
+
+// The functions for longer inputs aren't inlined, because they need a big stack frame & all of the
+// registers. If they were part of the caller, even the shortest inputs would pay for saving those
+#[inline(never)]
+fn hash64_over128(data: &[u8], seed: u64) -> u64 {
+    if data.len() <= 240 {
+        hash64_129to240(data, &DEFAULT_SECRET, seed)
+    } else {
+        hash64_large(data, seed)
+    }
+}
+
+#[inline(never)]
+fn hash64_large(data: &[u8], seed: u64) -> u64 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
+            return unsafe { hash64_large_avx512(data, seed) };
+        }
+        if x86_feature_detected!("avx2") {
+            // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+            return unsafe { hash64_large_avx2(data, seed) };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if aarch64_feature_detected!("neon") {
+            // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
+            return unsafe { hash64_large_neon(data, seed) };
+        }
+    }
+    hash64_large_generic(data, seed)
+}
+
+#[inline(never)]
+fn hash128_over128(data: &[u8], seed: u64) -> u128 {
+    if data.len() <= 240 {
+        hash128_129to240(data, &DEFAULT_SECRET, seed)
+    } else {
+        hash128_large(data, seed)
+    }
+}
+
+#[inline(never)]
+fn hash128_large(data: &[u8], seed: u64) -> u128 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
+            return unsafe { hash128_large_avx512(data, seed) };
+        }
+        if x86_feature_detected!("avx2") {
+            // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+            return unsafe { hash128_large_avx2(data, seed) };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if aarch64_feature_detected!("neon") {
+            // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
+            return unsafe { hash128_large_neon(data, seed) };
+        }
+    }
+    hash128_large_generic(data, seed)
 }
 
 fn get_u32(data: &[u8], i: usize) -> u32 {
@@ -714,6 +748,7 @@ fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh3_avalanche(result)
 }
 
+#[inline(never)]
 fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
     for i in 0..8 {
@@ -731,16 +766,6 @@ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     ));
 
     xxh3_avalanche(result)
-}
-
-fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
-    if data.len() <= 16 {
-        hash64_0to16(data, secret, seed)
-    } else if data.len() <= 128 {
-        hash64_17to128(data, secret, seed)
-    } else {
-        hash64_129to240(data, secret, seed)
-    }
 }
 
 fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
@@ -904,6 +929,7 @@ fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r_high) << 64) | u128::from(r_low)
 }
 
+#[inline(never)]
 fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let len = data.len();
     let iterations = len / 32;
@@ -946,16 +972,6 @@ fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     r_high = 0u64.wrapping_sub(xxh3_avalanche(r_high));
 
     (u128::from(r_high) << 64) | u128::from(r_low)
-}
-
-fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
-    if data.len() <= 16 {
-        hash128_0to16(data, secret, seed)
-    } else if data.len() <= 128 {
-        hash128_17to128(data, secret, seed)
-    } else {
-        hash128_129to240(data, secret, seed)
-    }
 }
 
 fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
