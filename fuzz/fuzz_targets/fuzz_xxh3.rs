@@ -7,13 +7,23 @@ use libfuzzer_sys::fuzz_target;
 pub struct Config {
     hash128: bool,
     data: Vec<u8>,
-    seed: u64,
+    // None is the functions that don't take a seed
+    seed: Option<u64>,
 }
 
 fuzz_target!(|config: Config| {
+    let reference_seed = config.seed.unwrap_or(0);
     if config.hash128 {
-        assert_eq!(xxh3::hash128_with_seed(&config.data, config.seed), xxhash_reference::xxh3_128(&config.data, config.seed));
+        let hash = match config.seed {
+            Some(seed) => xxh3::hash128_with_seed(&config.data, seed),
+            None => xxh3::hash128(&config.data),
+        };
+        assert_eq!(hash, xxhash_reference::xxh3_128(&config.data, reference_seed));
     } else {
-        assert_eq!(xxh3::hash64_with_seed(&config.data, config.seed), xxhash_reference::xxh3_64(&config.data, config.seed));
+        let hash = match config.seed {
+            Some(seed) => xxh3::hash64_with_seed(&config.data, seed),
+            None => xxh3::hash64(&config.data),
+        };
+        assert_eq!(hash, xxhash_reference::xxh3_64(&config.data, reference_seed));
     }
 });

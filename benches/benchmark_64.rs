@@ -12,6 +12,9 @@ fn criterion_benchmark(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("crate", len), &len, |b, _| {
             b.iter(|| xxh3::hash64_with_seed(black_box(&data), black_box(1)))
         });
+        group.bench_with_input(BenchmarkId::new("crate_unseeded", len), &len, |b, _| {
+            b.iter(|| xxh3::hash64(black_box(&data)))
+        });
         group.bench_with_input(BenchmarkId::new("reference", len), &len, |b, _| {
             b.iter(|| xxhash_reference::xxh3_64(black_box(&data), black_box(1)))
         });
