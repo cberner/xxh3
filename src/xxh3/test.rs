@@ -208,6 +208,64 @@ fn large_input_implementations() -> Vec<Implementation> {
     implementations
 }
 
+struct UnseededImplementation {
+    name: &'static str,
+    hash64: fn(&[u8]) -> u64,
+    hash128: fn(&[u8]) -> u128,
+}
+
+// The same as large_input_implementations, for the functions that don't take a seed
+fn unseeded_large_input_implementations() -> Vec<UnseededImplementation> {
+    // Only targets with SIMD implementations add more
+    #[allow(unused_mut)]
+    let mut implementations = vec![
+        UnseededImplementation {
+            name: "public",
+            hash64,
+            hash128,
+        },
+        UnseededImplementation {
+            name: "generic",
+            hash64: hash64_large_generic_unseeded,
+            hash128: hash128_large_generic_unseeded,
+        },
+    ];
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if is_x86_feature_detected!("avx2") {
+            implementations.push(UnseededImplementation {
+                name: "avx2",
+                // SAFETY: the CPU supports AVX2
+                hash64: |data| unsafe { hash64_large_avx2_unseeded(data) },
+                // SAFETY: the CPU supports AVX2
+                hash128: |data| unsafe { hash128_large_avx2_unseeded(data) },
+            });
+        }
+        if is_x86_feature_detected!("avx512f") {
+            implementations.push(UnseededImplementation {
+                name: "avx512",
+                // SAFETY: the CPU supports AVX-512F
+                hash64: |data| unsafe { hash64_large_avx512_unseeded(data) },
+                // SAFETY: the CPU supports AVX-512F
+                hash128: |data| unsafe { hash128_large_avx512_unseeded(data) },
+            });
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if is_aarch64_feature_detected!("neon") {
+            implementations.push(UnseededImplementation {
+                name: "neon",
+                // SAFETY: the CPU supports NEON
+                hash64: |data| unsafe { hash64_large_neon_unseeded(data) },
+                // SAFETY: the CPU supports NEON
+                hash128: |data| unsafe { hash128_large_neon_unseeded(data) },
+            });
+        }
+    }
+    implementations
+}
+
 // Input lengths over 240 bytes
 fn large_lengths() -> Vec<usize> {
     if cfg!(miri) {
@@ -259,9 +317,29 @@ fn check_large(implementations: &[Implementation], data: &[u8], seed: u64, conte
     }
 }
 
+fn check_large_unseeded(implementations: &[UnseededImplementation], data: &[u8], context: &str) {
+    assert!(data.len() > 240);
+    let (expected64, expected128) = expected_large(data, 0);
+    for implementation in implementations {
+        let name = implementation.name;
+        let len = data.len();
+        assert_eq!(
+            (implementation.hash64)(data),
+            expected64,
+            "{name} unseeded 64-bit, len={len} {context}"
+        );
+        assert_eq!(
+            (implementation.hash128)(data),
+            expected128,
+            "{name} unseeded 128-bit, len={len} {context}"
+        );
+    }
+}
+
 #[test]
 fn known_answers() {
     let implementations = large_input_implementations();
+    let unseeded_implementations = unseeded_large_input_implementations();
     for &(len, seed, expected64, expected128) in KNOWN_ANSWERS {
         let data = test_data(len);
         assert_eq!(
@@ -274,6 +352,25 @@ fn known_answers() {
             expected128,
             "128-bit, len={len} seed={seed:#x}"
         );
+        if seed == 0 {
+            assert_eq!(hash64(&data), expected64, "unseeded 64-bit, len={len}");
+            assert_eq!(hash128(&data), expected128, "unseeded 128-bit, len={len}");
+            if len > 240 {
+                for implementation in &unseeded_implementations {
+                    let name = implementation.name;
+                    assert_eq!(
+                        (implementation.hash64)(&data),
+                        expected64,
+                        "{name} unseeded 64-bit, len={len}"
+                    );
+                    assert_eq!(
+                        (implementation.hash128)(&data),
+                        expected128,
+                        "{name} unseeded 128-bit, len={len}"
+                    );
+                }
+            }
+        }
         if len > 240 {
             for implementation in &implementations {
                 let name = implementation.name;
@@ -310,18 +407,30 @@ fn short_inputs() {
                 "128-bit, len={len} seed={seed:#x}"
             );
         }
+        assert_eq!(
+            hash64(data),
+            xxhash_reference::xxh3_64(data, 0),
+            "unseeded 64-bit, len={len}"
+        );
+        assert_eq!(
+            hash128(data),
+            xxhash_reference::xxh3_128(data, 0),
+            "unseeded 128-bit, len={len}"
+        );
     }
 }
 
 #[test]
 fn large_inputs() {
     let implementations = large_input_implementations();
+    let unseeded_implementations = unseeded_large_input_implementations();
     let lengths = large_lengths();
     let buffer = test_data(*lengths.iter().max().unwrap());
     for len in lengths {
         for &seed in SEEDS {
             check_large(&implementations, &buffer[..len], seed, "");
         }
+        check_large_unseeded(&unseeded_implementations, &buffer[..len], "");
     }
 }
 
@@ -329,6 +438,7 @@ fn large_inputs() {
 #[test]
 fn unaligned_large_inputs() {
     let implementations = large_input_implementations();
+    let unseeded_implementations = unseeded_large_input_implementations();
     let lengths = [241, 1089];
     let offsets: Vec<usize> = if cfg!(miri) {
         vec![1, 7, 31, 63]
@@ -345,6 +455,7 @@ fn unaligned_large_inputs() {
                 0x9e37_79b9_7f4a_7c15,
                 &format!("offset={offset}"),
             );
+            check_large_unseeded(&unseeded_implementations, data, &format!("offset={offset}"));
         }
     }
 }
