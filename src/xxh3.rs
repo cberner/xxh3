@@ -227,9 +227,9 @@ macro_rules! hash128_large_impl {
 // bytes. The unseeded functions read DEFAULT_SECRET where it is, and don't wait. They have their
 // own copy of the code for long inputs, which leaves the seeded functions as they were
 
-// Inputs this short never reach the block function, but the 128-bit functions that have it
-// inlined are still slower on them: up to 9% with a seed, and about 20% without. So we give
-// them a function without it
+// Inputs this short never reach the block function, but the 128-bit AVX-512 functions that have
+// it inlined are still slower on them: up to 9% with a seed, and about 20% without. So we give
+// them a function without it. The AVX2 functions don't have one, since they lose 3% at most
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 const MAX_HASH128_WITHOUT_BLOCKS: usize = 384;
 
@@ -819,6 +819,59 @@ accumulate_block_avx512!(
     accumulate_last_block_avx512_hash128_unseeded
 );
 
+// The same as accumulate_block_avx512, on the two 256-bit halves of the accumulators.
+// hash64_with_seed doesn't use it, since it's up to 20% slower with it at 768 bytes or less
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! accumulate_block_avx2 {
+    ($($name:ident),*) => {$(
+        #[target_feature(enable = "avx2")]
+        fn $name(
+            accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+            stripes: &[[u8; STRIPE_LENGTH]],
+            secret: &[u8],
+        ) {
+            let (groups, rest) = stripes.split_at(stripes.len() / 4 * 4);
+            let (halves, _) = accumulators.as_chunks_mut::<4>();
+            let mut products = [load_u64s_avx2(&halves[0]), load_u64s_avx2(&halves[1])];
+            let mut inputs = [_mm256_setzero_si256(); 2];
+            let mut first = 0;
+            for group in groups.chunks_exact(4) {
+                for (j, stripe) in group.iter().enumerate() {
+                    let (data, _) = stripe.as_chunks::<32>();
+                    let (window, _) =
+                        secret_window(secret, (first + j) * SECRET_CONSUME_RATE).as_chunks::<32>();
+                    for k in 0..2 {
+                        let x = load_bytes_avx2(&data[k]);
+                        let z = _mm256_xor_si256(x, load_bytes_avx2(&window[k]));
+                        let z_low = _mm256_shuffle_epi32::<49>(z);
+                        products[k] = _mm256_add_epi64(products[k], _mm256_mul_epu32(z, z_low));
+                        inputs[k] = _mm256_add_epi64(inputs[k], x);
+                    }
+                }
+                first += 4;
+            }
+            for k in 0..2 {
+                let swapped = _mm256_shuffle_epi32::<78>(inputs[k]);
+                store_u64s_avx2(&mut halves[k], _mm256_add_epi64(products[k], swapped));
+            }
+            for (j, stripe) in rest.iter().enumerate() {
+                let window = secret_window(secret, (groups.len() + j) * SECRET_CONSUME_RATE);
+                accumulate_stripe_avx2(accumulators, stripe, window);
+            }
+        }
+    )*};
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+accumulate_block_avx2!(
+    accumulate_block_avx2_hash64_unseeded,
+    accumulate_last_block_avx2_hash64_unseeded,
+    accumulate_block_avx2_hash128,
+    accumulate_last_block_avx2_hash128,
+    accumulate_block_avx2_hash128_unseeded,
+    accumulate_last_block_avx2_hash128_unseeded
+);
+
 fn accumulate_stripe_generic(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
@@ -990,7 +1043,9 @@ fn hash64_large_avx2_unseeded(data: &[u8]) -> u64 {
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_avx2,
-        accumulate_stripe_avx2
+        accumulate_stripe_avx2,
+        accumulate_block_avx2_hash64_unseeded,
+        accumulate_last_block_avx2_hash64_unseeded
     )
 }
 
@@ -1236,7 +1291,9 @@ fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
         data,
         &gen_secret_avx2(seed),
         scramble_accumulators_avx2,
-        accumulate_stripe_avx2
+        accumulate_stripe_avx2,
+        accumulate_block_avx2_hash128,
+        accumulate_last_block_avx2_hash128
     )
 }
 
@@ -1247,7 +1304,9 @@ fn hash128_large_avx2_unseeded(data: &[u8]) -> u128 {
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_avx2,
-        accumulate_stripe_avx2
+        accumulate_stripe_avx2,
+        accumulate_block_avx2_hash128_unseeded,
+        accumulate_last_block_avx2_hash128_unseeded
     )
 }
 
