@@ -191,6 +191,15 @@ fn large_input_implementations() -> Vec<Implementation> {
                 // SAFETY: the CPU supports AVX-512F
                 hash128: |data, seed| unsafe { hash128_large_avx512(data, seed) },
             });
+            // The public functions only call the 128-bit one above 384 bytes, but it works for
+            // any length above 240
+            implementations.push(Implementation {
+                name: "avx512 with the block function",
+                // SAFETY: the CPU supports AVX-512F
+                hash64: |data, seed| unsafe { hash64_large_avx512(data, seed) },
+                // SAFETY: the CPU supports AVX-512F
+                hash128: |data, seed| unsafe { hash128_large_avx512_blocks(data, seed) },
+            });
         }
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -248,6 +257,13 @@ fn unseeded_large_input_implementations() -> Vec<UnseededImplementation> {
                 hash64: |data| unsafe { hash64_large_avx512_unseeded(data) },
                 // SAFETY: the CPU supports AVX-512F
                 hash128: |data| unsafe { hash128_large_avx512_unseeded(data) },
+            });
+            implementations.push(UnseededImplementation {
+                name: "avx512 with the block function",
+                // SAFETY: the CPU supports AVX-512F
+                hash64: |data| unsafe { hash64_large_avx512_unseeded(data) },
+                // SAFETY: the CPU supports AVX-512F
+                hash128: |data| unsafe { hash128_large_avx512_unseeded_blocks(data) },
             });
         }
     }
