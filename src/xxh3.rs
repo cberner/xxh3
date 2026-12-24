@@ -116,10 +116,35 @@ macro_rules! accumulate_block {
             );
         }
     }};
+    // Backends with a block function
+    ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr, $accum_block:expr) => {
+        $accum_block($acc, $stripes, $secret)
+    };
+}
+
+// A last block with fewer stripes than this goes stripe by stripe, since the block function's
+// setup costs more than it saves
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;
+
+macro_rules! accumulate_last_block {
+    ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr) => {
+        accumulate_block!($acc, $stripes, $secret, $accum_stripe)
+    };
+    ($acc:expr, $stripes:expr, $secret:expr, $accum_stripe:expr, $accum_block:expr) => {
+        if $stripes.len() < MIN_BLOCK_FUNCTION_STRIPES {
+            accumulate_block!($acc, $stripes, $secret, $accum_stripe)
+        } else {
+            accumulate_block!($acc, $stripes, $secret, $accum_stripe, $accum_block)
+        }
+    };
 }
 
 macro_rules! hash_large_helper {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+    (
+        $data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr
+        $(, $accum_block:expr, $accum_last_block:expr)?
+    ) => {{
         let data: &[u8] = $data;
         let secret: &[u8] = $secret;
         let mut accumulators = INIT_ACCUMULATORS;
@@ -133,10 +158,15 @@ macro_rules! hash_large_helper {
         let (stripes, _) = data[..data.len() - 1].as_chunks::<STRIPE_LENGTH>();
         let (full_blocks, last_block) = stripes.split_at(blocks * stripes_per_block);
         for block in full_blocks.chunks_exact(stripes_per_block) {
-            accumulate_block!(&mut accumulators, block, secret, $accum_stripe);
+            accumulate_block!(&mut accumulators, block, secret, $accum_stripe $(, $accum_block)?);
             $scramble(&mut accumulators, secret.last_chunk().unwrap());
         }
-        accumulate_block!(&mut accumulators, last_block, secret, $accum_stripe);
+        accumulate_last_block!(
+            &mut accumulators,
+            last_block,
+            secret,
+            $accum_stripe $(, $accum_last_block)?
+        );
 
         $accum_stripe(
             &mut accumulators,
@@ -149,9 +179,14 @@ macro_rules! hash_large_helper {
 }
 
 macro_rules! hash64_large_impl {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+    (
+        $data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr
+        $(, $accum_block:expr, $accum_last_block:expr)?
+    ) => {{
         let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let accumulators = hash_large_helper!(
+            $data, secret, $scramble, $accum_stripe $(, $accum_block, $accum_last_block)?
+        );
 
         merge_accumulators(
             accumulators,
@@ -162,9 +197,14 @@ macro_rules! hash64_large_impl {
 }
 
 macro_rules! hash128_large_impl {
-    ($data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr) => {{
+    (
+        $data:expr, $secret:expr, $scramble:expr, $accum_stripe:expr
+        $(, $accum_block:expr, $accum_last_block:expr)?
+    ) => {{
         let secret: &[u8; DEFAULT_SECRET.len()] = $secret;
-        let accumulators = hash_large_helper!($data, secret, $scramble, $accum_stripe);
+        let accumulators = hash_large_helper!(
+            $data, secret, $scramble, $accum_stripe $(, $accum_block, $accum_last_block)?
+        );
 
         let low = merge_accumulators(
             accumulators,
@@ -186,6 +226,12 @@ macro_rules! hash128_large_impl {
 // has to wait until both have reached the cache, which takes as long as hashing a few hundred
 // bytes. The unseeded functions read DEFAULT_SECRET where it is, and don't wait. They have their
 // own copy of the code for long inputs, which leaves the seeded functions as they were
+
+// Inputs this short never reach the block function, but the 128-bit functions that have it
+// inlined are still slower on them: up to 9% with a seed, and about 20% without. So we give
+// them a function without it
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+const MAX_HASH128_WITHOUT_BLOCKS: usize = 384;
 
 /// The 64-bit hash of `data` with a seed of 0: what `hash64_with_seed(data, 0)` returns. It's
 /// faster than that call for inputs longer than 240 bytes
@@ -228,10 +274,18 @@ pub fn hash128(data: &[u8]) -> u128 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512_unseeded
-                // enables
-                return unsafe { hash128_large_avx512_unseeded(data) };
+            // Check for AVX-512F right before each call, so that neither one depends on a
+            // check further away
+            if data.len() <= MAX_HASH128_WITHOUT_BLOCKS {
+                if x86_feature_detected!("avx512f") {
+                    // SAFETY: the CPU supports AVX-512F, the only feature
+                    // hash128_large_avx512_unseeded enables
+                    return unsafe { hash128_large_avx512_unseeded(data) };
+                }
+            } else if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature
+                // hash128_large_avx512_unseeded_blocks enables
+                return unsafe { hash128_large_avx512_unseeded_blocks(data) };
             }
             if x86_feature_detected!("avx2") {
                 // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2_unseeded
@@ -285,9 +339,18 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if x86_feature_detected!("avx512f") {
-                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
-                return unsafe { hash128_large_avx512(data, seed) };
+            // Check for AVX-512F right before each call, so that neither one depends on a
+            // check further away
+            if data.len() <= MAX_HASH128_WITHOUT_BLOCKS {
+                if x86_feature_detected!("avx512f") {
+                    // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512
+                    // enables
+                    return unsafe { hash128_large_avx512(data, seed) };
+                }
+            } else if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512_blocks
+                // enables
+                return unsafe { hash128_large_avx512_blocks(data, seed) };
             }
             if x86_feature_detected!("avx2") {
                 // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
@@ -700,6 +763,62 @@ fn accumulate_stripe_avx512(
     store_u64s_avx512(accumulators, result);
 }
 
+// Accumulates up to a block of stripes. Same result as calling accumulate_stripe_avx512 on each
+// one, but we sum the products and the inputs separately and swap the input lanes once at the
+// end, instead of once per stripe. That leaves a single add between one stripe and the next.
+// Stripes go in groups of 4 so that the compiler unrolls the inner loop
+//
+// This is a macro so that each call site gets its own copy. The compiler inlines a function
+// with a single caller, which keeps the accumulators in a register across blocks. When it isn't
+// inlined it's slower below about 1 KiB, and #[inline(always)] isn't allowed with
+// #[target_feature]
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! accumulate_block_avx512 {
+    ($($name:ident),*) => {$(
+        #[target_feature(enable = "avx512f")]
+        fn $name(
+            accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+            stripes: &[[u8; STRIPE_LENGTH]],
+            secret: &[u8],
+        ) {
+            let (groups, rest) = stripes.split_at(stripes.len() / 4 * 4);
+            let mut products = load_u64s_avx512(accumulators);
+            let mut inputs = _mm512_setzero_si512();
+            let mut first = 0;
+            for group in groups.chunks_exact(4) {
+                for (j, stripe) in group.iter().enumerate() {
+                    let x = load_bytes_avx512(stripe);
+                    let window = secret_window(secret, (first + j) * SECRET_CONSUME_RATE);
+                    let s = load_bytes_avx512(window);
+                    let z = _mm512_xor_si512(x, s);
+                    let z_low = _mm512_shuffle_epi32::<49>(z);
+                    products = _mm512_add_epi64(products, _mm512_mul_epu32(z, z_low));
+                    inputs = _mm512_add_epi64(inputs, x);
+                }
+                first += 4;
+            }
+            let swapped = _mm512_shuffle_epi32::<78>(inputs);
+            store_u64s_avx512(accumulators, _mm512_add_epi64(products, swapped));
+            for (j, stripe) in rest.iter().enumerate() {
+                let window = secret_window(secret, (groups.len() + j) * SECRET_CONSUME_RATE);
+                accumulate_stripe_avx512(accumulators, stripe, window);
+            }
+        }
+    )*};
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+accumulate_block_avx512!(
+    accumulate_block_avx512_hash64,
+    accumulate_last_block_avx512_hash64,
+    accumulate_block_avx512_hash128,
+    accumulate_last_block_avx512_hash128,
+    accumulate_block_avx512_hash64_unseeded,
+    accumulate_last_block_avx512_hash64_unseeded,
+    accumulate_block_avx512_hash128_unseeded,
+    accumulate_last_block_avx512_hash128_unseeded
+);
+
 fn accumulate_stripe_generic(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
     data: &[u8; STRIPE_LENGTH],
@@ -882,7 +1001,9 @@ fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
         data,
         &gen_secret_avx512(seed),
         scramble_accumulators_avx512,
-        accumulate_stripe_avx512
+        accumulate_stripe_avx512,
+        accumulate_block_avx512_hash64,
+        accumulate_last_block_avx512_hash64
     )
 }
 
@@ -893,7 +1014,9 @@ fn hash64_large_avx512_unseeded(data: &[u8]) -> u64 {
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_avx512,
-        accumulate_stripe_avx512
+        accumulate_stripe_avx512,
+        accumulate_block_avx512_hash64_unseeded,
+        accumulate_last_block_avx512_hash64_unseeded
     )
 }
 
@@ -1141,12 +1264,38 @@ fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
+fn hash128_large_avx512_blocks(data: &[u8], seed: u64) -> u128 {
+    hash128_large_impl!(
+        data,
+        &gen_secret_avx512(seed),
+        scramble_accumulators_avx512,
+        accumulate_stripe_avx512,
+        accumulate_block_avx512_hash128,
+        accumulate_last_block_avx512_hash128
+    )
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
 fn hash128_large_avx512_unseeded(data: &[u8]) -> u128 {
     hash128_large_impl!(
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_avx512,
         accumulate_stripe_avx512
+    )
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f")]
+fn hash128_large_avx512_unseeded_blocks(data: &[u8]) -> u128 {
+    hash128_large_impl!(
+        data,
+        &DEFAULT_SECRET,
+        scramble_accumulators_avx512,
+        accumulate_stripe_avx512,
+        accumulate_block_avx512_hash128_unseeded,
+        accumulate_last_block_avx512_hash128_unseeded
     )
 }
 
