@@ -780,7 +780,6 @@ accumulate_block_avx512!(
     accumulate_block_avx512_hash64,
     accumulate_last_block_avx512_hash64,
     accumulate_block_avx512_hash128,
-    accumulate_last_block_avx512_hash128,
     accumulate_block_avx512_hash64_unseeded,
     accumulate_last_block_avx512_hash64_unseeded,
     accumulate_block_avx512_hash128_unseeded,
@@ -838,6 +837,50 @@ accumulate_block_avx2!(
     accumulate_last_block_avx2_hash128,
     accumulate_block_avx2_hash128_unseeded,
     accumulate_last_block_avx2_hash128_unseeded
+);
+
+// Accumulates up to a block of stripes, like accumulate_block_avx512
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+macro_rules! accumulate_block_neon {
+    ($($name:ident),*) => {$(
+        #[target_feature(enable = "neon")]
+        fn $name(
+            accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
+            stripes: &[[u8; STRIPE_LENGTH]],
+            secret: &[u8],
+        ) {
+            let (pairs, _) = accumulators.as_chunks_mut::<2>();
+            let mut products = [
+                load_u64s_neon(&pairs[0]),
+                load_u64s_neon(&pairs[1]),
+                load_u64s_neon(&pairs[2]),
+                load_u64s_neon(&pairs[3]),
+            ];
+            let mut inputs = [vdupq_n_u64(0); 4];
+            for (i, stripe) in stripes.iter().enumerate() {
+                let (data, _) = stripe.as_chunks::<16>();
+                let (window, _) = secret_window(secret, i * SECRET_CONSUME_RATE).as_chunks::<16>();
+                for k in 0..4 {
+                    let x = load_bytes_neon(&data[k]);
+                    let z = vreinterpretq_u64_u8(veorq_u8(x, load_bytes_neon(&window[k])));
+                    products[k] = vmlal_u32(products[k], vmovn_u64(z), vshrn_n_u64(z, 32));
+                    inputs[k] = vaddq_u64(inputs[k], vreinterpretq_u64_u8(x));
+                }
+            }
+            for k in 0..4 {
+                let swapped = vextq_u64(inputs[k], inputs[k], 1);
+                store_u64s_neon(&mut pairs[k], vaddq_u64(products[k], swapped));
+            }
+        }
+    )*};
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+accumulate_block_neon!(
+    accumulate_block_neon_hash64,
+    accumulate_block_neon_hash64_unseeded,
+    accumulate_block_neon_hash128,
+    accumulate_block_neon_hash128_unseeded
 );
 
 fn accumulate_stripe_generic(
@@ -1001,9 +1044,43 @@ fn hash64_large_generic_unseeded(data: &[u8]) -> u64 {
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
+    let secret = gen_secret_generic(seed);
+    if data.len() <= 512 {
+        hash64_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_neon,
+            accumulate_stripe_neon
+        )
+    } else {
+        hash64_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_neon,
+            accumulate_stripe_neon,
+            accumulate_block_neon_hash64,
+            accumulate_block_neon_hash64
+        )
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+fn hash64_large_neon_unseeded(data: &[u8]) -> u64 {
+    if data.len() <= 512 {
+        hash64_large_neon_unseeded_stripes(data)
+    } else {
+        hash64_large_neon_unseeded_blocks(data)
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+#[inline(never)]
+fn hash64_large_neon_unseeded_stripes(data: &[u8]) -> u64 {
     hash64_large_impl!(
         data,
-        &gen_secret_generic(seed),
+        &DEFAULT_SECRET,
         scramble_accumulators_neon,
         accumulate_stripe_neon
     )
@@ -1011,12 +1088,15 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
-fn hash64_large_neon_unseeded(data: &[u8]) -> u64 {
+#[inline(never)]
+fn hash64_large_neon_unseeded_blocks(data: &[u8]) -> u64 {
     hash64_large_impl!(
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon_hash64_unseeded,
+        accumulate_block_neon_hash64_unseeded
     )
 }
 
@@ -1032,8 +1112,8 @@ fn hash64_large_avx2(data: &[u8], seed: u64) -> u64 {
 }
 
 // The x86 functions with a block function hash up to 512 bytes stripe by stripe instead. It's the
-// same algorithm, and the block function is only faster from 513 bytes on. The two aren't
-// inlined into one function, since up to 512 bytes that's 5% to 20% slower without a seed
+// same algorithm, and the block function is only faster from 513 bytes on. Without a seed the
+// two aren't inlined into one function, since up to 512 bytes that's 2% to 12% slower
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 fn hash64_large_avx2_unseeded(data: &[u8]) -> u64 {
@@ -1070,6 +1150,8 @@ fn hash64_large_avx2_unseeded_blocks(data: &[u8]) -> u64 {
     )
 }
 
+// With a seed both are in one function, since hash64_with_seed is 20% faster that way up to
+// 1024 bytes
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
@@ -1328,9 +1410,43 @@ fn hash128_large_generic_unseeded(data: &[u8]) -> u128 {
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
+    let secret = gen_secret_generic(seed);
+    if data.len() <= 512 {
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_neon,
+            accumulate_stripe_neon
+        )
+    } else {
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_neon,
+            accumulate_stripe_neon,
+            accumulate_block_neon_hash128,
+            accumulate_block_neon_hash128
+        )
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
+    if data.len() <= 512 {
+        hash128_large_neon_unseeded_stripes(data)
+    } else {
+        hash128_large_neon_unseeded_blocks(data)
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+#[inline(never)]
+fn hash128_large_neon_unseeded_stripes(data: &[u8]) -> u128 {
     hash128_large_impl!(
         data,
-        &gen_secret_generic(seed),
+        &DEFAULT_SECRET,
         scramble_accumulators_neon,
         accumulate_stripe_neon
     )
@@ -1338,12 +1454,15 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
-fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
+#[inline(never)]
+fn hash128_large_neon_unseeded_blocks(data: &[u8]) -> u128 {
     hash128_large_impl!(
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon_hash128_unseeded,
+        accumulate_block_neon_hash128_unseeded
     )
 }
 
@@ -1406,6 +1525,8 @@ fn hash128_large_avx2_unseeded_blocks(data: &[u8]) -> u128 {
     )
 }
 
+// The last block goes to the same function as the whole blocks here. With a copy of its own,
+// this is up to 8% slower at 2 KiB to 4 KiB when built with Rust 1.89
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {

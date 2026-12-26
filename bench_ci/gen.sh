@@ -11,15 +11,21 @@ repo=$(git rev-parse --show-toplevel)
 names=(); revisions=(); edits=()
 variant() { names+=("$1"); revisions+=("$2"); edits+=("${3:-}"); }
 # The first one is what the others are compared with
-variant master 49c9d54
+variant master fa38dbb
 # The same code again, which shows how much the place of the code alone changes
-variant master_copy 49c9d54
-# The pull request before its last commit, and with it
-variant prev 30ae028
-variant head HEAD
-# What the last commit was chosen from. It differs from head in comments and in one unused
-# block function only, so it shows again how much the place of the code changes
-variant f1 file:proto/f1.rs
+variant master_copy fa38dbb
+# The NEON functions sum the products and the inputs of a block separately and swap the input
+# lanes once at the end, as the x86 block functions do. nb_one has one block function, nb_fn a
+# copy for each of the four hash functions, and nb_site one for the whole blocks and one for the
+# last block of each. nb_g4 takes the stripes in groups of 4 and nb_uzp the vectors in pairs.
+# With _sw, inputs of up to 512 bytes go stripe by stripe as on x86
+variant nb_one file:proto/nb_one.rs
+variant nb_fn file:proto/nb_fn.rs
+variant nb_site file:proto/nb_site.rs
+variant nb_g4 file:proto/nb_g4.rs
+variant nb_uzp file:proto/nb_uzp.rs
+variant nb_site_sw file:proto/nb_site_sw.rs
+variant nb_fn_sw file:proto/nb_fn_sw.rs
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime

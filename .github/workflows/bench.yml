@@ -12,9 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]
+        # Only the NEON code differs between the revisions
+        os: ["ubuntu-24.04-arm", "macos-latest"]
         # Runners of one kind have different CPUs, so ask for a few of each
-        attempt: [1, 2, 3]
+        attempt: [1, 2, 3, 4]
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
