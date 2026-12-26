@@ -664,21 +664,22 @@ fn accumulate_stripe_neon(
     let (accumulators, _) = accumulators.as_chunks_mut::<2>();
     let (data, _) = data.as_chunks::<16>();
     let (secret, _) = secret.as_chunks::<16>();
-    for ((accumulator, data), secret) in accumulators.iter_mut().zip(data).zip(secret) {
-        let x = load_bytes_neon(data);
-        let s = load_bytes_neon(secret);
-        let x64 = vreinterpretq_u64_u8(x);
-        let y = vextq_u64(x64, x64, 1);
+    for k in [0, 2] {
+        let x0 = load_bytes_neon(&data[k]);
+        let x1 = load_bytes_neon(&data[k + 1]);
+        let z0 = vreinterpretq_u32_u8(veorq_u8(x0, load_bytes_neon(&secret[k])));
+        let z1 = vreinterpretq_u32_u8(veorq_u8(x1, load_bytes_neon(&secret[k + 1])));
+        let z_low = vuzp1q_u32(z0, z1);
+        let z_high = vuzp2q_u32(z0, z1);
 
-        let result = load_u64s_neon(accumulator);
-        let result = vaddq_u64(result, y);
-
-        let z = vreinterpretq_u64_u8(veorq_u8(x, s));
-        let z_low = vmovn_u64(z);
-        let z_high = vshrn_n_u64(z, 32);
-
-        let result = vmlal_u32(result, z_low, z_high);
-        store_u64s_neon(accumulator, result);
+        let x0 = vreinterpretq_u64_u8(x0);
+        let x1 = vreinterpretq_u64_u8(x1);
+        let result0 = vaddq_u64(load_u64s_neon(&accumulators[k]), vextq_u64(x0, x0, 1));
+        let result1 = vaddq_u64(load_u64s_neon(&accumulators[k + 1]), vextq_u64(x1, x1, 1));
+        let result0 = vmlal_u32(result0, vget_low_u32(z_low), vget_low_u32(z_high));
+        let result1 = vmlal_high_u32(result1, z_low, z_high);
+        store_u64s_neon(&mut accumulators[k], result0);
+        store_u64s_neon(&mut accumulators[k + 1], result1);
     }
 }
 
@@ -884,13 +885,9 @@ macro_rules! accumulate_block_neon {
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 accumulate_block_neon!(
     accumulate_block_neon_hash64,
-    accumulate_last_block_neon_hash64,
     accumulate_block_neon_hash64_unseeded,
-    accumulate_last_block_neon_hash64_unseeded,
     accumulate_block_neon_hash128,
-    accumulate_last_block_neon_hash128,
-    accumulate_block_neon_hash128_unseeded,
-    accumulate_last_block_neon_hash128_unseeded
+    accumulate_block_neon_hash128_unseeded
 );
 
 fn accumulate_stripe_generic(
@@ -1060,7 +1057,7 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
         scramble_accumulators_neon,
         accumulate_stripe_neon,
         accumulate_block_neon_hash64,
-        accumulate_last_block_neon_hash64
+        accumulate_block_neon_hash64
     )
 }
 
@@ -1073,7 +1070,7 @@ fn hash64_large_neon_unseeded(data: &[u8]) -> u64 {
         scramble_accumulators_neon,
         accumulate_stripe_neon,
         accumulate_block_neon_hash64_unseeded,
-        accumulate_last_block_neon_hash64_unseeded
+        accumulate_block_neon_hash64_unseeded
     )
 }
 
@@ -1393,7 +1390,7 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
         scramble_accumulators_neon,
         accumulate_stripe_neon,
         accumulate_block_neon_hash128,
-        accumulate_last_block_neon_hash128
+        accumulate_block_neon_hash128
     )
 }
 
@@ -1406,7 +1403,7 @@ fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
         scramble_accumulators_neon,
         accumulate_stripe_neon,
         accumulate_block_neon_hash128_unseeded,
-        accumulate_last_block_neon_hash128_unseeded
+        accumulate_block_neon_hash128_unseeded
     )
 }
 

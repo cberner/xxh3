@@ -14,18 +14,17 @@ variant() { names+=("$1"); revisions+=("$2"); edits+=("${3:-}"); }
 variant master fa38dbb
 # The same code again, which shows how much the place of the code alone changes
 variant master_copy fa38dbb
-# The NEON functions sum the products and the inputs of a block separately and swap the input
-# lanes once at the end, as the x86 block functions do. nb_one has one block function, nb_fn a
-# copy for each of the four hash functions, and nb_site one for the whole blocks and one for the
-# last block of each. nb_g4 takes the stripes in groups of 4 and nb_uzp the vectors in pairs.
-# With _sw, inputs of up to 512 bytes go stripe by stripe as on x86
-variant nb_one file:proto/nb_one.rs
+# nb_fn: the NEON functions sum the products and the inputs of a block separately and swap the
+# input lanes once at the end, as the x86 block functions do, with a copy of the block function
+# for each of the four hash functions. st_uzp: no block function, and the stripe function takes
+# the vectors in pairs and deinterleaves their halves, which saves an instruction a vector.
+# nb_fn_st: both. nb_uzp_fn: the block function deinterleaves, the stripe function doesn't.
+# nb_uzp_st: both deinterleave
 variant nb_fn file:proto/nb_fn.rs
-variant nb_site file:proto/nb_site.rs
-variant nb_g4 file:proto/nb_g4.rs
-variant nb_uzp file:proto/nb_uzp.rs
-variant nb_site_sw file:proto/nb_site_sw.rs
-variant nb_fn_sw file:proto/nb_fn_sw.rs
+variant st_uzp file:proto/st_uzp.rs
+variant nb_fn_st file:proto/nb_fn_st.rs
+variant nb_uzp_fn file:proto/nb_uzp_fn.rs
+variant nb_uzp_st file:proto/nb_uzp_st.rs
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime

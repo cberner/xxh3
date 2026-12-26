@@ -860,11 +860,17 @@ macro_rules! accumulate_block_neon {
             for (i, stripe) in stripes.iter().enumerate() {
                 let (data, _) = stripe.as_chunks::<16>();
                 let (window, _) = secret_window(secret, i * SECRET_CONSUME_RATE).as_chunks::<16>();
-                for k in 0..4 {
-                    let x = load_bytes_neon(&data[k]);
-                    let z = vreinterpretq_u64_u8(veorq_u8(x, load_bytes_neon(&window[k])));
-                    products[k] = vmlal_u32(products[k], vmovn_u64(z), vshrn_n_u64(z, 32));
-                    inputs[k] = vaddq_u64(inputs[k], vreinterpretq_u64_u8(x));
+                for k in [0, 2] {
+                    let x0 = load_bytes_neon(&data[k]);
+                    let x1 = load_bytes_neon(&data[k + 1]);
+                    let z0 = vreinterpretq_u32_u8(veorq_u8(x0, load_bytes_neon(&window[k])));
+                    let z1 = vreinterpretq_u32_u8(veorq_u8(x1, load_bytes_neon(&window[k + 1])));
+                    let z_low = vuzp1q_u32(z0, z1);
+                    let z_high = vuzp2q_u32(z0, z1);
+                    products[k] = vmlal_u32(products[k], vget_low_u32(z_low), vget_low_u32(z_high));
+                    products[k + 1] = vmlal_high_u32(products[k + 1], z_low, z_high);
+                    inputs[k] = vaddq_u64(inputs[k], vreinterpretq_u64_u8(x0));
+                    inputs[k + 1] = vaddq_u64(inputs[k + 1], vreinterpretq_u64_u8(x1));
                 }
             }
             for k in 0..4 {
@@ -878,13 +884,9 @@ macro_rules! accumulate_block_neon {
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 accumulate_block_neon!(
     accumulate_block_neon_hash64,
-    accumulate_last_block_neon_hash64,
     accumulate_block_neon_hash64_unseeded,
-    accumulate_last_block_neon_hash64_unseeded,
     accumulate_block_neon_hash128,
-    accumulate_last_block_neon_hash128,
-    accumulate_block_neon_hash128_unseeded,
-    accumulate_last_block_neon_hash128_unseeded
+    accumulate_block_neon_hash128_unseeded
 );
 
 fn accumulate_stripe_generic(
@@ -1048,59 +1050,26 @@ fn hash64_large_generic_unseeded(data: &[u8]) -> u64 {
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
-    let secret = gen_secret_generic(seed);
-    if data.len() <= 512 {
-        hash64_large_impl!(
-            data,
-            &secret,
-            scramble_accumulators_neon,
-            accumulate_stripe_neon
-        )
-    } else {
-        hash64_large_impl!(
-            data,
-            &secret,
-            scramble_accumulators_neon,
-            accumulate_stripe_neon,
-            accumulate_block_neon_hash64,
-            accumulate_last_block_neon_hash64
-        )
-    }
-}
-
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-#[target_feature(enable = "neon")]
-fn hash64_large_neon_unseeded(data: &[u8]) -> u64 {
-    if data.len() <= 512 {
-        hash64_large_neon_unseeded_stripes(data)
-    } else {
-        hash64_large_neon_unseeded_blocks(data)
-    }
-}
-
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-#[target_feature(enable = "neon")]
-#[inline(never)]
-fn hash64_large_neon_unseeded_stripes(data: &[u8]) -> u64 {
     hash64_large_impl!(
         data,
-        &DEFAULT_SECRET,
+        &gen_secret_generic(seed),
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon_hash64,
+        accumulate_block_neon_hash64
     )
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
-#[inline(never)]
-fn hash64_large_neon_unseeded_blocks(data: &[u8]) -> u64 {
+fn hash64_large_neon_unseeded(data: &[u8]) -> u64 {
     hash64_large_impl!(
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_neon,
         accumulate_stripe_neon,
         accumulate_block_neon_hash64_unseeded,
-        accumulate_last_block_neon_hash64_unseeded
+        accumulate_block_neon_hash64_unseeded
     )
 }
 
@@ -1414,59 +1383,26 @@ fn hash128_large_generic_unseeded(data: &[u8]) -> u128 {
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
-    let secret = gen_secret_generic(seed);
-    if data.len() <= 512 {
-        hash128_large_impl!(
-            data,
-            &secret,
-            scramble_accumulators_neon,
-            accumulate_stripe_neon
-        )
-    } else {
-        hash128_large_impl!(
-            data,
-            &secret,
-            scramble_accumulators_neon,
-            accumulate_stripe_neon,
-            accumulate_block_neon_hash128,
-            accumulate_last_block_neon_hash128
-        )
-    }
-}
-
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-#[target_feature(enable = "neon")]
-fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
-    if data.len() <= 512 {
-        hash128_large_neon_unseeded_stripes(data)
-    } else {
-        hash128_large_neon_unseeded_blocks(data)
-    }
-}
-
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-#[target_feature(enable = "neon")]
-#[inline(never)]
-fn hash128_large_neon_unseeded_stripes(data: &[u8]) -> u128 {
     hash128_large_impl!(
         data,
-        &DEFAULT_SECRET,
+        &gen_secret_generic(seed),
         scramble_accumulators_neon,
-        accumulate_stripe_neon
+        accumulate_stripe_neon,
+        accumulate_block_neon_hash128,
+        accumulate_block_neon_hash128
     )
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
-#[inline(never)]
-fn hash128_large_neon_unseeded_blocks(data: &[u8]) -> u128 {
+fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
     hash128_large_impl!(
         data,
         &DEFAULT_SECRET,
         scramble_accumulators_neon,
         accumulate_stripe_neon,
         accumulate_block_neon_hash128_unseeded,
-        accumulate_last_block_neon_hash128_unseeded
+        accumulate_block_neon_hash128_unseeded
     )
 }
 
