@@ -191,15 +191,6 @@ fn large_input_implementations() -> Vec<Implementation> {
                 // SAFETY: the CPU supports AVX-512F
                 hash128: |data, seed| unsafe { hash128_large_avx512(data, seed) },
             });
-            // The public functions only call the 128-bit one above 512 bytes, but it works for
-            // any length above 240
-            implementations.push(Implementation {
-                name: "avx512 with the block function",
-                // SAFETY: the CPU supports AVX-512F
-                hash64: |data, seed| unsafe { hash64_large_avx512(data, seed) },
-                // SAFETY: the CPU supports AVX-512F
-                hash128: |data, seed| unsafe { hash128_large_avx512_blocks(data, seed) },
-            });
         }
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -249,6 +240,22 @@ fn unseeded_large_input_implementations() -> Vec<UnseededImplementation> {
                 // SAFETY: the CPU supports AVX2
                 hash128: |data| unsafe { hash128_large_avx2_unseeded(data) },
             });
+            // The functions above call the ones below up to 512 bytes or only above that, but
+            // each works for any length above 240
+            implementations.push(UnseededImplementation {
+                name: "avx2 stripe by stripe",
+                // SAFETY: the CPU supports AVX2
+                hash64: |data| unsafe { hash64_large_avx2_unseeded_stripes(data) },
+                // SAFETY: the CPU supports AVX2
+                hash128: |data| unsafe { hash128_large_avx2_unseeded_stripes(data) },
+            });
+            implementations.push(UnseededImplementation {
+                name: "avx2 with the block function",
+                // SAFETY: the CPU supports AVX2
+                hash64: |data| unsafe { hash64_large_avx2_unseeded_blocks(data) },
+                // SAFETY: the CPU supports AVX2
+                hash128: |data| unsafe { hash128_large_avx2_unseeded_blocks(data) },
+            });
         }
         if is_x86_feature_detected!("avx512f") {
             implementations.push(UnseededImplementation {
@@ -259,9 +266,16 @@ fn unseeded_large_input_implementations() -> Vec<UnseededImplementation> {
                 hash128: |data| unsafe { hash128_large_avx512_unseeded(data) },
             });
             implementations.push(UnseededImplementation {
+                name: "avx512 stripe by stripe",
+                // SAFETY: the CPU supports AVX-512F
+                hash64: |data| unsafe { hash64_large_avx512_unseeded_stripes(data) },
+                // SAFETY: the CPU supports AVX-512F
+                hash128: |data| unsafe { hash128_large_avx512_unseeded_stripes(data) },
+            });
+            implementations.push(UnseededImplementation {
                 name: "avx512 with the block function",
                 // SAFETY: the CPU supports AVX-512F
-                hash64: |data| unsafe { hash64_large_avx512_unseeded(data) },
+                hash64: |data| unsafe { hash64_large_avx512_unseeded_blocks(data) },
                 // SAFETY: the CPU supports AVX-512F
                 hash128: |data| unsafe { hash128_large_avx512_unseeded_blocks(data) },
             });
@@ -286,8 +300,9 @@ fn unseeded_large_input_implementations() -> Vec<UnseededImplementation> {
 fn large_lengths() -> Vec<usize> {
     if cfg!(miri) {
         // Up to 3 blocks, ending: just past a block boundary, on one, in the stripe after one,
-        // and in a later stripe
-        vec![241, 1024, 1025, 1089, 2048, 3137]
+        // and in a later stripe. And the last length the x86 functions hash stripe by stripe,
+        // and the first one they don't
+        vec![241, 512, 513, 1024, 1025, 1089, 2048, 3137]
     } else {
         // Every length up to 3 blocks and 2 stripes, and a few far longer
         let block_len =
