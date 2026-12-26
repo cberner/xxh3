@@ -15,14 +15,16 @@ variant master 49c9d54
 # The same code again, which shows how much the place of the code alone changes
 variant master_copy 49c9d54
 variant head HEAD
-# proto/x512.rs: the x86 functions with a block function switch at 512 bytes, and nothing else
-# leaves the block function out
-variant head_512 file:proto/x512.rs
-# The runners' x86 CPUs all have AVX-512F, so these never detect it, which times the AVX2 functions
-no_avx512='s/std::arch::is_x86_feature_detected!(\$feature)/(\$feature != "avx512f" \&\& std::arch::is_x86_feature_detected!(\$feature))/'
-variant master_avx2 49c9d54 "$no_avx512"
-variant head_avx2 HEAD "$no_avx512"
-variant head_512_avx2 file:proto/x512.rs "$no_avx512"
+# The x86 functions with a block function switch at 512 bytes, and nothing else leaves the
+# block function out. The switch is in the function of each backend, or with _pub in the public
+# function. The copy of the block function for the last block is inlined, with _nl it is not,
+# and with _one the last block goes to the same function as the whole blocks
+variant n512 file:proto/x512.rs
+variant n512_nl file:proto/x512_nl.rs
+variant n512_one file:proto/x512_one.rs
+variant n512_pub file:proto/x512_pub.rs
+variant n512_pub_nl file:proto/x512_pub_nl.rs
+variant n512_pub_one file:proto/x512_pub_one.rs
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime
