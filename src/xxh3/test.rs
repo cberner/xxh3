@@ -191,7 +191,7 @@ fn large_input_implementations() -> Vec<Implementation> {
                 // SAFETY: the CPU supports AVX-512F
                 hash128: |data, seed| unsafe { hash128_large_avx512(data, seed) },
             });
-            // The public functions only call the 128-bit one above 384 bytes, but it works for
+            // The public functions only call the 128-bit one above 512 bytes, but it works for
             // any length above 240
             implementations.push(Implementation {
                 name: "avx512 with the block function",

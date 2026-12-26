@@ -228,16 +228,11 @@ macro_rules! hash128_large_impl {
 // own copy of the code for long inputs, which leaves the seeded functions as they were
 
 // Inputs this short never reach the block function, but the AVX-512 functions that have it
-// inlined are still slower on them: 5% to 20% without a seed. So we give them a function without
-// it. The AVX2 functions don't have one, since they lose 3% at most
+// inlined are still slower on them: 5% to 20% without a seed. So hash64, hash128 and
+// hash128_with_seed give them a function without it. hash64_with_seed and the AVX2 functions
+// didn't gain from one
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 const MAX_LEN_WITHOUT_BLOCKS: usize = STRIPE_LENGTH * MIN_BLOCK_FUNCTION_STRIPES;
-
-// hash128_with_seed has one too, but only for up to 384 bytes. It's up to 7% faster there, and
-// one for up to 512 bytes would be 2% slower on the shortest inputs. hash64_with_seed doesn't
-// have one, since it's up to 4% slower with it
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-const MAX_SEEDED_HASH128_WITHOUT_BLOCKS: usize = 384;
 
 /// The 64-bit hash of `data` with a seed of 0: what `hash64_with_seed(data, 0)` returns. It's
 /// faster than that call
@@ -349,7 +344,7 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
         {
             // Check for AVX-512F right before each call, so that neither one depends on a
             // check further away
-            if data.len() <= MAX_SEEDED_HASH128_WITHOUT_BLOCKS {
+            if data.len() <= MAX_LEN_WITHOUT_BLOCKS {
                 if x86_feature_detected!("avx512f") {
                     // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512
                     // enables
