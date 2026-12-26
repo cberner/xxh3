@@ -1066,44 +1066,31 @@ fn hash64_large_avx2_unseeded_blocks(data: &[u8]) -> u64 {
         scramble_accumulators_avx2,
         accumulate_stripe_avx2,
         accumulate_block_avx2_hash64_unseeded,
-        accumulate_block_avx2_hash64_unseeded
+        accumulate_last_block_avx2_hash64_unseeded
     )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
+    let secret = gen_secret_avx512(seed);
     if data.len() <= 512 {
-        hash64_large_avx512_stripes(data, seed)
+        hash64_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512
+        )
     } else {
-        hash64_large_avx512_blocks(data, seed)
+        hash64_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512,
+            accumulate_block_avx512_hash64,
+            accumulate_last_block_avx512_hash64
+        )
     }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash64_large_avx512_stripes(data: &[u8], seed: u64) -> u64 {
-    hash64_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash64_large_avx512_blocks(data: &[u8], seed: u64) -> u64 {
-    hash64_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512,
-        accumulate_block_avx512_hash64,
-        accumulate_block_avx512_hash64
-    )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1138,7 +1125,7 @@ fn hash64_large_avx512_unseeded_blocks(data: &[u8]) -> u64 {
         scramble_accumulators_avx512,
         accumulate_stripe_avx512,
         accumulate_block_avx512_hash64_unseeded,
-        accumulate_block_avx512_hash64_unseeded
+        accumulate_last_block_avx512_hash64_unseeded
     )
 }
 
@@ -1363,37 +1350,24 @@ fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
+    let secret = gen_secret_avx2(seed);
     if data.len() <= 512 {
-        hash128_large_avx2_stripes(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx2,
+            accumulate_stripe_avx2
+        )
     } else {
-        hash128_large_avx2_blocks(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx2,
+            accumulate_stripe_avx2,
+            accumulate_block_avx2_hash128,
+            accumulate_last_block_avx2_hash128
+        )
     }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-fn hash128_large_avx2_stripes(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx2(seed),
-        scramble_accumulators_avx2,
-        accumulate_stripe_avx2
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-fn hash128_large_avx2_blocks(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx2(seed),
-        scramble_accumulators_avx2,
-        accumulate_stripe_avx2,
-        accumulate_block_avx2_hash128,
-        accumulate_block_avx2_hash128
-    )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1428,44 +1402,31 @@ fn hash128_large_avx2_unseeded_blocks(data: &[u8]) -> u128 {
         scramble_accumulators_avx2,
         accumulate_stripe_avx2,
         accumulate_block_avx2_hash128_unseeded,
-        accumulate_block_avx2_hash128_unseeded
+        accumulate_last_block_avx2_hash128_unseeded
     )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
+    let secret = gen_secret_avx512(seed);
     if data.len() <= 512 {
-        hash128_large_avx512_stripes(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512
+        )
     } else {
-        hash128_large_avx512_blocks(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512,
+            accumulate_block_avx512_hash128,
+            accumulate_block_avx512_hash128
+        )
     }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash128_large_avx512_stripes(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash128_large_avx512_blocks(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512,
-        accumulate_block_avx512_hash128,
-        accumulate_block_avx512_hash128
-    )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1500,7 +1461,7 @@ fn hash128_large_avx512_unseeded_blocks(data: &[u8]) -> u128 {
         scramble_accumulators_avx512,
         accumulate_stripe_avx512,
         accumulate_block_avx512_hash128_unseeded,
-        accumulate_block_avx512_hash128_unseeded
+        accumulate_last_block_avx512_hash128_unseeded
     )
 }
 

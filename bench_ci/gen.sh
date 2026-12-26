@@ -16,14 +16,14 @@ variant master 49c9d54
 variant master_copy 49c9d54
 variant head HEAD
 # The x86 functions with a block function switch at 512 bytes, and nothing else leaves the
-# block function out. With _one the last block goes to the same function as the whole blocks.
-# n512_one has every switch call two functions that aren't inlined. m1 has both arms of the
-# switch in one function with a seed, and m2 without a seed too
-variant n512_one file:proto/x512_one.rs
+# block function out. The functions without a seed call two functions that aren't inlined,
+# and those with a seed have both arms inlined. In f1 the seeded 128-bit AVX-512 function
+# passes its last block to the same function as the whole blocks. m1_256 and m1_1024 are m1
+# with another cutoff
 variant m1 file:proto/m1.rs
-variant m1_one file:proto/m1_one.rs
-variant m2 file:proto/m2.rs
-variant m2_one file:proto/m2_one.rs
+variant f1 file:proto/f1.rs
+variant m1_256 file:proto/m1_256.rs
+variant m1_1024 file:proto/m1_1024.rs
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime
