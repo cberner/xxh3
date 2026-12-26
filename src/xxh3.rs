@@ -240,11 +240,13 @@ const MAX_LEN_WITHOUT_BLOCKS: usize = STRIPE_LENGTH * MIN_BLOCK_FUNCTION_STRIPES
 const MAX_SEEDED_HASH128_WITHOUT_BLOCKS: usize = 384;
 
 /// The 64-bit hash of `data` with a seed of 0: what `hash64_with_seed(data, 0)` returns. It's
-/// faster than that call for inputs longer than 240 bytes
+/// faster than that call
 #[must_use]
 pub fn hash64(data: &[u8]) -> u64 {
     if data.len() <= 240 {
-        hash64_with_seed(data, 0)
+        // A call to hash64_with_seed checks the length again, and has a seed that it doesn't know
+        // is 0. It's 15% to 60% slower for up to 128 bytes
+        hash64_0to240(data, &DEFAULT_SECRET, 0)
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
@@ -272,11 +274,11 @@ pub fn hash64(data: &[u8]) -> u64 {
 }
 
 /// The 128-bit hash of `data` with a seed of 0: what `hash128_with_seed(data, 0)` returns. It's
-/// faster than that call for inputs longer than 240 bytes
+/// faster than that call
 #[must_use]
 pub fn hash128(data: &[u8]) -> u128 {
     if data.len() <= 240 {
-        hash128_with_seed(data, 0)
+        hash128_0to240(data, &DEFAULT_SECRET, 0)
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
@@ -942,6 +944,11 @@ fn hash64_9to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh3_avalanche(result)
 }
 
+// The seeded and the unseeded public functions both reach hash64_0to16, hash64_17to128 and
+// hash64_0to240, and the 128-bit ones. We always inline them, since the compiler leaves calls to
+// some of them otherwise, which is up to 18% slower
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     if data.is_empty() {
         hash64_0(secret, seed)
@@ -955,6 +962,8 @@ fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
 }
 
 // We write out the four rounds, like hash128_17to128 does. A loop over them is up to 55% slower
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let len = data.len();
     let mut result = PRIME64[0].wrapping_mul(len as u64);
@@ -1001,6 +1010,8 @@ fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     xxh3_avalanche(result)
 }
 
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     if data.len() <= 16 {
         hash64_0to16(data, secret, seed)
@@ -1210,6 +1221,8 @@ fn hash128_9to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r2_high) << 64) | u128::from(r2_low)
 }
 
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     if data.is_empty() {
         hash128_0(secret, seed)
@@ -1222,6 +1235,8 @@ fn hash128_0to16(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     }
 }
 
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let len = data.len();
     let mut state = (PRIME64[0].wrapping_mul(len as u64), 0);
@@ -1291,6 +1306,8 @@ fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r_high) << 64) | u128::from(r_low)
 }
 
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     if data.len() <= 16 {
         hash128_0to16(data, secret, seed)
