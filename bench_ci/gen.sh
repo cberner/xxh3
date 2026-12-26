@@ -27,6 +27,13 @@ variant head_min1 HEAD 's/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MI
 variant head_min4 HEAD 's/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = 4;/'
 variant head_min16 HEAD 's/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = 16;/'
 variant head_no_twin HEAD 's/^const MAX_LEN_WITHOUT_BLOCKS: usize = .*/const MAX_LEN_WITHOUT_BLOCKS: usize = 0;/'
+# The runners' x86 CPUs all have AVX-512F, so these never detect it, which times the AVX2 functions
+no_avx512='s/std::arch::is_x86_feature_detected!(\$feature)/(\$feature != "avx512f" \&\& std::arch::is_x86_feature_detected!(\$feature))/'
+min='s/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = '
+variant master_avx2 49c9d54 "$no_avx512"
+variant head_avx2 HEAD "$no_avx512"
+variant head_avx2_min1 HEAD "$no_avx512;${min}1;/"
+variant head_avx2_min16 HEAD "$no_avx512;${min}16;/"
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime
