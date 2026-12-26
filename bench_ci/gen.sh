@@ -14,16 +14,12 @@ variant() { names+=("$1"); revisions+=("$2"); edits+=("${3:-}"); }
 variant master 49c9d54
 # The same code again, which shows how much the place of the code alone changes
 variant master_copy 49c9d54
+# The pull request before its last commit, and with it
+variant prev 30ae028
 variant head HEAD
-# The x86 functions with a block function switch at 512 bytes, and nothing else leaves the
-# block function out. The functions without a seed call two functions that aren't inlined,
-# and those with a seed have both arms inlined. In f1 the seeded 128-bit AVX-512 function
-# passes its last block to the same function as the whole blocks. m1_256 and m1_1024 are m1
-# with another cutoff
-variant m1 file:proto/m1.rs
+# What the last commit was chosen from. It differs from head in comments and in one unused
+# block function only, so it shows again how much the place of the code changes
 variant f1 file:proto/f1.rs
-variant m1_256 file:proto/m1_256.rs
-variant m1_1024 file:proto/m1_1024.rs
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime
