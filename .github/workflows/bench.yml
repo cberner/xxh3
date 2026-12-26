@@ -1,0 +1,54 @@
+# Temporary: times revisions of the crate against each other on the CI runners. Not for merging
+name: Benchmark
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]
+        # Runners of one kind have different CPUs, so ask for a few of each
+        attempt: [1, 2, 3]
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+
+    steps:
+      # The scripts are bash, which doesn't read CRLF line ends
+      - name: Keep line ends on Windows
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Show the CPU
+        shell: bash
+        run: |
+          uname -sm
+          if [ -r /proc/cpuinfo ]; then
+            lscpu 2> /dev/null | grep -E 'Model name|Vendor ID|^CPU\(s\)|L1d|L2|L3' || true
+            grep -m1 -E 'model name' /proc/cpuinfo || true
+            grep -m1 -E '^flags|^Features' /proc/cpuinfo | tr ' ' '\n' \
+              | grep -E '^(avx2|avx512f|avx512vl|vaes|asimd|sve|sve2)$' | sort -u | tr '\n' ' ' || true
+            echo
+          else
+            sysctl -n machdep.cpu.brand_string hw.ncpu
+          fi
+
+      - name: Install the toolchains
+        shell: bash
+        run: rustup toolchain install 1.89 stable --profile minimal
+
+      - name: Benchmark
+        shell: bash
+        run: bench_ci/run.sh
