@@ -221,24 +221,15 @@ pub fn hash64(data: &[u8]) -> u64 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if data.len() <= 512 {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx512_unseeded_stripes(data) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx2_unseeded_stripes(data) };
-                }
-            } else {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx512_unseeded_blocks(data) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx2_unseeded_blocks(data) };
-                }
+            if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512_unseeded
+                // enables
+                return unsafe { hash64_large_avx512_unseeded(data) };
+            }
+            if x86_feature_detected!("avx2") {
+                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2_unseeded
+                // enables
+                return unsafe { hash64_large_avx2_unseeded(data) };
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -262,24 +253,15 @@ pub fn hash128(data: &[u8]) -> u128 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if data.len() <= 512 {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx512_unseeded_stripes(data) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx2_unseeded_stripes(data) };
-                }
-            } else {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx512_unseeded_blocks(data) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx2_unseeded_blocks(data) };
-                }
+            if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature
+                // hash128_large_avx512_unseeded enables
+                return unsafe { hash128_large_avx512_unseeded(data) };
+            }
+            if x86_feature_detected!("avx2") {
+                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2_unseeded
+                // enables
+                return unsafe { hash128_large_avx2_unseeded(data) };
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -301,24 +283,13 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if data.len() <= 512 {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx512_stripes(data, seed) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx2(data, seed) };
-                }
-            } else {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx512_blocks(data, seed) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash64_large_avx2(data, seed) };
-                }
+            if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature hash64_large_avx512 enables
+                return unsafe { hash64_large_avx512(data, seed) };
+            }
+            if x86_feature_detected!("avx2") {
+                // SAFETY: the CPU supports AVX2, the only feature hash64_large_avx2 enables
+                return unsafe { hash64_large_avx2(data, seed) };
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -339,24 +310,13 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
     } else {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            if data.len() <= 512 {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx512_stripes(data, seed) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx2_stripes(data, seed) };
-                }
-            } else {
-                if x86_feature_detected!("avx512f") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx512_blocks(data, seed) };
-                }
-                if x86_feature_detected!("avx2") {
-                    // SAFETY: the CPU supports the only feature this function enables
-                    return unsafe { hash128_large_avx2_blocks(data, seed) };
-                }
+            if x86_feature_detected!("avx512f") {
+                // SAFETY: the CPU supports AVX-512F, the only feature hash128_large_avx512 enables
+                return unsafe { hash128_large_avx512(data, seed) };
+            }
+            if x86_feature_detected!("avx2") {
+                // SAFETY: the CPU supports AVX2, the only feature hash128_large_avx2 enables
+                return unsafe { hash128_large_avx2(data, seed) };
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -1106,44 +1066,31 @@ fn hash64_large_avx2_unseeded_blocks(data: &[u8]) -> u64 {
         scramble_accumulators_avx2,
         accumulate_stripe_avx2,
         accumulate_block_avx2_hash64_unseeded,
-        accumulate_block_avx2_hash64_unseeded
+        accumulate_last_block_avx2_hash64_unseeded
     )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn hash64_large_avx512(data: &[u8], seed: u64) -> u64 {
+    let secret = gen_secret_avx512(seed);
     if data.len() <= 512 {
-        hash64_large_avx512_stripes(data, seed)
+        hash64_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512
+        )
     } else {
-        hash64_large_avx512_blocks(data, seed)
+        hash64_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512,
+            accumulate_block_avx512_hash64,
+            accumulate_last_block_avx512_hash64
+        )
     }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash64_large_avx512_stripes(data: &[u8], seed: u64) -> u64 {
-    hash64_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash64_large_avx512_blocks(data: &[u8], seed: u64) -> u64 {
-    hash64_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512,
-        accumulate_block_avx512_hash64,
-        accumulate_block_avx512_hash64
-    )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1178,7 +1125,7 @@ fn hash64_large_avx512_unseeded_blocks(data: &[u8]) -> u64 {
         scramble_accumulators_avx512,
         accumulate_stripe_avx512,
         accumulate_block_avx512_hash64_unseeded,
-        accumulate_block_avx512_hash64_unseeded
+        accumulate_last_block_avx512_hash64_unseeded
     )
 }
 
@@ -1403,37 +1350,24 @@ fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 fn hash128_large_avx2(data: &[u8], seed: u64) -> u128 {
+    let secret = gen_secret_avx2(seed);
     if data.len() <= 512 {
-        hash128_large_avx2_stripes(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx2,
+            accumulate_stripe_avx2
+        )
     } else {
-        hash128_large_avx2_blocks(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx2,
+            accumulate_stripe_avx2,
+            accumulate_block_avx2_hash128,
+            accumulate_last_block_avx2_hash128
+        )
     }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-fn hash128_large_avx2_stripes(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx2(seed),
-        scramble_accumulators_avx2,
-        accumulate_stripe_avx2
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-#[inline(never)]
-fn hash128_large_avx2_blocks(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx2(seed),
-        scramble_accumulators_avx2,
-        accumulate_stripe_avx2,
-        accumulate_block_avx2_hash128,
-        accumulate_block_avx2_hash128
-    )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1468,44 +1402,31 @@ fn hash128_large_avx2_unseeded_blocks(data: &[u8]) -> u128 {
         scramble_accumulators_avx2,
         accumulate_stripe_avx2,
         accumulate_block_avx2_hash128_unseeded,
-        accumulate_block_avx2_hash128_unseeded
+        accumulate_last_block_avx2_hash128_unseeded
     )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f")]
 fn hash128_large_avx512(data: &[u8], seed: u64) -> u128 {
+    let secret = gen_secret_avx512(seed);
     if data.len() <= 512 {
-        hash128_large_avx512_stripes(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512
+        )
     } else {
-        hash128_large_avx512_blocks(data, seed)
+        hash128_large_impl!(
+            data,
+            &secret,
+            scramble_accumulators_avx512,
+            accumulate_stripe_avx512,
+            accumulate_block_avx512_hash128,
+            accumulate_last_block_avx512_hash128
+        )
     }
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash128_large_avx512_stripes(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512
-    )
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx512f")]
-#[inline(never)]
-fn hash128_large_avx512_blocks(data: &[u8], seed: u64) -> u128 {
-    hash128_large_impl!(
-        data,
-        &gen_secret_avx512(seed),
-        scramble_accumulators_avx512,
-        accumulate_stripe_avx512,
-        accumulate_block_avx512_hash128,
-        accumulate_block_avx512_hash128
-    )
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -1540,7 +1461,7 @@ fn hash128_large_avx512_unseeded_blocks(data: &[u8]) -> u128 {
         scramble_accumulators_avx512,
         accumulate_stripe_avx512,
         accumulate_block_avx512_hash128_unseeded,
-        accumulate_block_avx512_hash128_unseeded
+        accumulate_last_block_avx512_hash128_unseeded
     )
 }
 
