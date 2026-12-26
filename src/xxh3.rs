@@ -608,6 +608,10 @@ fn mul128_and_xor(x: u64, y: u64) -> u64 {
     (z as u64 ^ (z >> 64) as u64)
 }
 
+// The compiler doesn't always inline mix16 and mix32, and the hashes of up to 240 bytes are up to
+// 47% slower with a call to them
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn mix16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let x1 = get_u64(data, 0);
     let x2 = get_u64(data, 1);
@@ -617,6 +621,8 @@ fn mix16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     mul128_and_xor(x1 ^ s1, x2 ^ s2)
 }
 
+#[allow(clippy::inline_always)]
+#[inline(always)]
 fn mix32(state: (u64, u64), data1: &[u8], data2: &[u8], secret: &[u8], seed: u64) -> (u64, u64) {
     let (mut r_low, mut r_high) = state;
 
@@ -942,30 +948,44 @@ fn hash64_0to16(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     }
 }
 
+// We write out the four rounds, like hash128_17to128 does. A loop over them is up to 55% slower
 fn hash64_17to128(data: &[u8], secret: &[u8], seed: u64) -> u64 {
-    let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
-    let iterations = (data.len() - 1) / 32;
-    for i in (0..=iterations).rev() {
-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[32 * i..], seed));
-        result = result.wrapping_add(mix16(
-            &data[data.len() - 16 * (i + 1)..],
-            &secret[32 * i + 16..],
-            seed,
-        ));
+    let len = data.len();
+    let mut result = PRIME64[0].wrapping_mul(len as u64);
+    if len > 32 {
+        if len > 64 {
+            if len > 96 {
+                result = result.wrapping_add(mix16(&data[48..], &secret[96..], seed));
+                result = result.wrapping_add(mix16(&data[len - 64..], &secret[112..], seed));
+            }
+            result = result.wrapping_add(mix16(&data[32..], &secret[64..], seed));
+            result = result.wrapping_add(mix16(&data[len - 48..], &secret[80..], seed));
+        }
+        result = result.wrapping_add(mix16(&data[16..], &secret[32..], seed));
+        result = result.wrapping_add(mix16(&data[len - 32..], &secret[48..], seed));
     }
+    result = result.wrapping_add(mix16(data, secret, seed));
+    result = result.wrapping_add(mix16(&data[len - 16..], &secret[16..], seed));
     xxh3_avalanche(result)
 }
 
+// The chunks after the first eight are added to the result after its avalanche. We sum them up
+// in the loop over the first eight, since a second loop for them is 30% to 45% slower.
+//
+// This isn't inlined, and neither is hash128_129to240. With one of them inlined into its public
+// function, shorter inputs are up to 9% slower
+#[inline(never)]
 fn hash64_129to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     let mut result = PRIME64[0].wrapping_mul(data.len() as u64);
+    let mut rest = 0u64;
+    let iterations = data.len() / 16;
     for i in 0..8 {
         result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * i..], seed));
+        if i + 8 < iterations {
+            rest = rest.wrapping_add(mix16(&data[16 * (i + 8)..], &secret[16 * i + 3..], seed));
+        }
     }
-    result = xxh3_avalanche(result);
-    let iterations = data.len() / 16;
-    for i in 8..iterations {
-        result = result.wrapping_add(mix16(&data[16 * i..], &secret[16 * (i - 8) + 3..], seed));
-    }
+    result = xxh3_avalanche(result).wrapping_add(rest);
     result = result.wrapping_add(mix16(
         &data[data.len() - 16..],
         &secret[MIN_SECRET_SIZE - 17..],
@@ -985,6 +1005,9 @@ fn hash64_0to240(data: &[u8], secret: &[u8], seed: u64) -> u64 {
     }
 }
 
+// The four functions for long inputs without SIMD aren't inlined into the public functions, since
+// inputs of up to 128 bytes are 10% to 30% slower with them inlined
+#[inline(never)]
 fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
         data,
@@ -994,6 +1017,7 @@ fn hash64_large_generic(data: &[u8], seed: u64) -> u64 {
     )
 }
 
+#[inline(never)]
 fn hash64_large_generic_unseeded(data: &[u8]) -> u64 {
     hash64_large_impl!(
         data,
@@ -1190,6 +1214,7 @@ fn hash128_17to128(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     (u128::from(r_high) << 64) | u128::from(r_low)
 }
 
+#[inline(never)]
 fn hash128_129to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     let len = data.len();
     let iterations = len / 32;
@@ -1244,6 +1269,7 @@ fn hash128_0to240(data: &[u8], secret: &[u8], seed: u64) -> u128 {
     }
 }
 
+#[inline(never)]
 fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
         data,
@@ -1253,6 +1279,7 @@ fn hash128_large_generic(data: &[u8], seed: u64) -> u128 {
     )
 }
 
+#[inline(never)]
 fn hash128_large_generic_unseeded(data: &[u8]) -> u128 {
     hash128_large_impl!(
         data,
