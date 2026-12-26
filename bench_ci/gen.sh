@@ -20,7 +20,10 @@ variant short 37cef87
 variant direct f05c844
 variant head HEAD
 # head with another least number of stripes for the block function, and without the functions
-# that leave it out. Only x86 has these, so elsewhere the three are head again
+# that leave it out. Only x86 has these, so elsewhere the four are head again
+# With 1 the block function takes every last block, which is head without the constant, and with
+# 16 no last block, since a last block has at most 15 stripes
+variant head_min1 HEAD 's/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = 1;/'
 variant head_min4 HEAD 's/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = 4;/'
 variant head_min16 HEAD 's/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = 16;/'
 variant head_no_twin HEAD 's/^const MAX_LEN_WITHOUT_BLOCKS: usize = .*/const MAX_LEN_WITHOUT_BLOCKS: usize = 0;/'
