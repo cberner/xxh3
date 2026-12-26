@@ -15,26 +15,14 @@ variant master 49c9d54
 # The same code again, which shows how much the place of the code alone changes
 variant master_copy 49c9d54
 variant head HEAD
-min='s/^const MIN_BLOCK_FUNCTION_STRIPES: usize = 8;/const MIN_BLOCK_FUNCTION_STRIPES: usize = '
-max='s/^const MAX_LEN_WITHOUT_BLOCKS: usize = .*/const MAX_LEN_WITHOUT_BLOCKS: usize = '
-# The block function takes every last block, and nothing leaves it out
-variant head_min1 HEAD "${min}1;/"
-variant head_no_twin HEAD "${max}0;/"
-# The block function takes every block of an input of more than 1024 bytes, which is the
-# algorithm's block for this secret, and shorter ones go to the functions that leave it out
-variant head_x1 HEAD "${min}1;/;${max}1024;/"
-# proto/x2.rs: the block function takes the last block only after a full block. With the
-# functions that leave it out for up to 1024 bytes, and without them
-variant head_x2 file:proto/x2.rs
-variant head_x2_no_twin file:proto/x2.rs "${max}0;/"
+# proto/x512.rs: the x86 functions with a block function switch at 512 bytes, and nothing else
+# leaves the block function out
+variant head_512 file:proto/x512.rs
 # The runners' x86 CPUs all have AVX-512F, so these never detect it, which times the AVX2 functions
 no_avx512='s/std::arch::is_x86_feature_detected!(\$feature)/(\$feature != "avx512f" \&\& std::arch::is_x86_feature_detected!(\$feature))/'
 variant master_avx2 49c9d54 "$no_avx512"
 variant head_avx2 HEAD "$no_avx512"
-variant head_avx2_min1 HEAD "$no_avx512;${min}1;/"
-variant head_avx2_x2 file:proto/x2.rs "$no_avx512"
-# proto/x3.rs: x2, and hash64_with_seed has the AVX2 block function too
-variant head_avx2_x3 file:proto/x3.rs "$no_avx512"
+variant head_512_avx2 file:proto/x512.rs "$no_avx512"
 
 count=${#names[@]}
 # i -> step * i + layout permutes the revisions when step and their count are coprime
