@@ -32,7 +32,9 @@ use core::mem::size_of;
 
 // The NEON code loads bytes into its 64-bit lanes in the target's byte order, which is the
 // little-endian order xxh3 is defined in only on a little-endian target
+// The soft-float ABI is incompatible with NEON even in unreachable functions.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 use core::arch::aarch64::*;
 #[cfg(target_arch = "x86")]
 use core::arch::x86::*;
@@ -56,6 +58,7 @@ macro_rules! x86_feature_detected {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 macro_rules! aarch64_feature_detected {
     ($feature:tt) => {{
         #[cfg(feature = "std")]
@@ -232,6 +235,7 @@ pub fn hash64(data: &[u8]) -> u64 {
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(not(target_abi = "softfloat"))]
         {
             if aarch64_feature_detected!("neon") {
                 // SAFETY: the CPU supports NEON, the only feature hash64_large_neon_unseeded
@@ -264,6 +268,7 @@ pub fn hash128(data: &[u8]) -> u128 {
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(not(target_abi = "softfloat"))]
         {
             if aarch64_feature_detected!("neon") {
                 // SAFETY: the CPU supports NEON, the only feature hash128_large_neon_unseeded
@@ -292,6 +297,7 @@ pub fn hash64_with_seed(data: &[u8], seed: u64) -> u64 {
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(not(target_abi = "softfloat"))]
         {
             if aarch64_feature_detected!("neon") {
                 // SAFETY: the CPU supports NEON, the only feature hash64_large_neon enables
@@ -319,6 +325,7 @@ pub fn hash128_with_seed(data: &[u8], seed: u64) -> u128 {
             }
         }
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[cfg(not(target_abi = "softfloat"))]
         {
             if aarch64_feature_detected!("neon") {
                 // SAFETY: the CPU supports NEON, the only feature hash128_large_neon enables
@@ -438,6 +445,7 @@ fn store_u64s_avx512(values: &mut [u64; 8], value: __m512i) {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn load_bytes_neon(bytes: &[u8; 16]) -> uint8x16_t {
     // SAFETY: bytes is valid for a 16 byte read, and vld1q_u8 needs only u8 alignment
@@ -445,6 +453,7 @@ fn load_bytes_neon(bytes: &[u8; 16]) -> uint8x16_t {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn load_u64s_neon(values: &[u64; 2]) -> uint64x2_t {
     // SAFETY: values is valid for a 16 byte read, and is u64 aligned as vld1q_u64 requires
@@ -452,6 +461,7 @@ fn load_u64s_neon(values: &[u64; 2]) -> uint64x2_t {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn store_u64s_neon(values: &mut [u64; 2], value: uint64x2_t) {
     // SAFETY: values is valid for a 16 byte write, and is u64 aligned as vst1q_u64 requires
@@ -511,6 +521,7 @@ fn scramble_accumulators_avx512(
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn scramble_accumulators_neon(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
@@ -654,6 +665,7 @@ fn gen_secret_avx512(seed: u64) -> [u8; DEFAULT_SECRET.len()] {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn accumulate_stripe_neon(
     accumulators: &mut [u64; INIT_ACCUMULATORS.len()],
@@ -843,6 +855,7 @@ accumulate_block_avx2!(
 // its own copy, since with a shared one hash64 and hash128 are 6% to 10% slower from 2 KiB on an
 // Apple M1 with Rust 1.101
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 macro_rules! accumulate_block_neon {
     ($($name:ident),*) => {$(
         #[target_feature(enable = "neon")]
@@ -888,6 +901,7 @@ macro_rules! accumulate_block_neon {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 accumulate_block_neon!(
     accumulate_block_neon_hash64,
     accumulate_block_neon_hash64_unseeded,
@@ -1054,6 +1068,7 @@ fn hash64_large_generic_unseeded(data: &[u8]) -> u64 {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
     hash64_large_impl!(
@@ -1067,6 +1082,7 @@ fn hash64_large_neon(data: &[u8], seed: u64) -> u64 {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn hash64_large_neon_unseeded(data: &[u8]) -> u64 {
     hash64_large_impl!(
@@ -1387,6 +1403,7 @@ fn hash128_large_generic_unseeded(data: &[u8]) -> u128 {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
     hash128_large_impl!(
@@ -1400,6 +1417,7 @@ fn hash128_large_neon(data: &[u8], seed: u64) -> u128 {
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(target_abi = "softfloat"))]
 #[target_feature(enable = "neon")]
 fn hash128_large_neon_unseeded(data: &[u8]) -> u128 {
     hash128_large_impl!(

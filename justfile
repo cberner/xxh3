@@ -32,9 +32,10 @@ test: pre
 # NEON and one with AVX2 & AVX-512. Then run the tests without the std feature, so that the public
 # functions use only the SIMD instructions the target enables at compile time
 no_std: pre
-    rustup target add thumbv7em-none-eabihf aarch64-unknown-none x86_64-unknown-none
+    rustup target add thumbv7em-none-eabihf aarch64-unknown-none aarch64-unknown-none-softfloat x86_64-unknown-none
     cargo clippy -p xxh3 --no-default-features --target thumbv7em-none-eabihf
     cargo clippy -p xxh3 --no-default-features --target aarch64-unknown-none
+    cargo build -p xxh3 --release --no-default-features --target aarch64-unknown-none-softfloat
     cargo clippy -p xxh3 --no-default-features --target x86_64-unknown-none
     RUST_BACKTRACE=1 cargo test -p xxh3 --no-default-features
 
